@@ -1,0 +1,740 @@
+{
+  "id": "mpp-f5",
+  "course": "mpp",
+  "name": "F5 · Principles of Parallel Algorithm Design",
+  "description": "Tasks and dependency graphs, granularity, critical path, degree of concurrency, interaction graphs, decomposition (data, recursive, exploratory, speculative), mapping for load balance, static/dynamic mapping, minimizing interaction overheads",
+  "group": "Lectures",
+  "order": 5,
+  "cards": [
+    {
+      "id": "mpp-f5-001",
+      "front": "What is the first step in developing a parallel algorithm? Define *task* and *task dependency graph*.",
+      "back": "**First step: decompose the problem into tasks that can be executed concurrently.**\n\n- A **task** is a programmer-defined unit of computation. A given problem may be **decomposed into tasks in many different ways**, and **tasks may be of the same or of different sizes**.\n- A decomposition can be illustrated as a **directed graph**:\n  - **nodes = tasks**,\n  - **edges** indicate that **the result of one task is required for processing the next**.\n  Such a graph is called a **task dependency graph**. It is a DAG (directed acyclic graph). Tasks without incoming edges can start immediately; a task can start when all its predecessors are done.\n\n**The overall design steps** covered in the lecture:\n1. **Decomposition** into tasks (data, recursive, exploratory, speculative decomposition),\n2. understanding the **characteristics of tasks and their interactions**,\n3. **mapping** tasks to processes (load balance, minimal idling),\n4. **minimizing interaction overheads**.\n\n*Example:* computing y = A·x for an n×n matrix: one task per row, n independent tasks; the dependency graph has n nodes and **no edges**.\n\nThe lecture is based on Chapter 3 of *Introduction to Parallel Computing* (Grama et al.).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 3
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 2
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 1
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-002",
+      "front": "Dense matrix-vector multiplication: give the sequential algorithm and a natural parallel decomposition. How many tasks, and how much work per task?",
+      "back": "**Problem:** multiply a dense n×n matrix A with an n×1 vector x, giving the n×1 vector y: **A × x = y**.\n\n```\nprocedure MAT_VECT(A, x, y)\n  for i := 0 to n-1 do\n    y[i] := 0\n    for j := 0 to n-1 do\n      y[i] := y[i] + A[i,j] * x[j]\n```\nSequential work: **n² multiply-adds**, Θ(n²).\n\n**Decomposition:** computing each output element **y[i] is independent** of the others. So use **n tasks, task i computes y[i]** = row i of A times x.\n- Each task: **n multiply-adds**, reads **row i of A** and **the whole vector x**, writes **only y[i]**.\n- **No dependencies** between tasks: all n can run concurrently. The task dependency graph has no edges.\n\nThis is an **output data decomposition** (each task owns one part of the output).\n\n**Interaction:** every task needs all of x. If x is not replicated, tasks must communicate elements of x, which is captured in the **task interaction graph**.\n\n*Example:* n = 1000 → 1000 tasks of 1000 operations each. With 4 processors you would group them into 4 chunks of 250 rows (coarse-grained).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 5,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 4
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-003",
+      "front": "What is the granularity of a decomposition? Compare fine-grained and coarse-grained decomposition of matrix-vector multiplication.",
+      "back": "The **number of tasks** into which a problem is decomposed **determines its granularity**.\n- **Many tasks → fine-grained** decomposition.\n- **Few tasks → coarse-grained** decomposition.\n\n**Matrix-vector example (slide figures):**\n- **Fine-grained:** **n tasks**, task i computes y[i] from row i (Task 1 … Task n).\n- **Coarse-grained:** **4 tasks**, each computes **n/4 consecutive elements** of y using n/4 rows of A.\n\n| | fine (n tasks) | coarse (4 tasks) |\n|---|---|---|\n| max concurrency | n | 4 |\n| work per task | n | n²/4 |\n| scheduling/communication overhead | high relative to work | low relative to work |\n\n**Trade-off:**\n- Finer granularity → **more potential concurrency**, but **more overhead** per unit of useful work (task creation, scheduling, communication).\n- Coarser granularity → less overhead, but less parallelism and possibly worse load balance.\n\n*Rule of thumb:* make tasks as coarse as possible while keeping **enough tasks to keep all processors busy** (often a few tasks per processor, to allow load balancing).\n\nThere is also an **upper bound on how fine** you can go: for dense mat-vec, at most **n² tasks** (one per multiplication).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 6,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 17
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-004",
+      "front": "Sparse matrix-vector multiplication y = A·b: how does it differ from the dense case when decomposed into tasks?",
+      "back": "**Problem:** multiply a **sparse** n×n matrix A (most entries zero) with an n×1 vector b:\n**y[i] = Σⱼ A[i,j] × b[j]**, summing only over the **non-zero** A[i,j].\n\n**Decomposition:** as in the dense case, **one task per row** (task i computes y[i]); tasks are independent. But:\n- **Work per task varies:** row i costs as many operations as it has non-zeros. In the slide's 12×12 example some rows have 2 non-zeros and others 7. → **non-uniform task sizes, load balancing matters**.\n- **Each task needs only some elements of b**: task i needs b[j] only for the columns j where row i has a non-zero. If b is distributed so that task j owns b[j], then task i must **interact with task j whenever A[i,j] ≠ 0**.\n\nThat interaction pattern is the **task interaction graph**: node per task, **edge i–j when A[i,j] ≠ 0**. For a sparse matrix it is an **irregular graph** (it is essentially the graph of the matrix), so the communication pattern is irregular too.\n\n**Consequence for mapping:** give each process a set of rows with **about equal non-zero counts** and **few edges to other processes**, a **graph partitioning** problem (minimum edge-cut).\n\nStorage formats such as CSR (compressed sparse row) store only the non-zeros (beyond the slides).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 7
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 18
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-005",
+      "front": "Dense matrix-matrix multiplication: give the sequential algorithm and its complexity. Which decompositions are discussed in the lecture?",
+      "back": "**Problem:** multiply two dense n×n matrices: **C = A × B**.\n\n```\nprocedure MAT_MULT(A, B, C)\n  for i := 0 to n-1 do\n    for j := 0 to n-1 do\n      C[i,j] := 0\n      for k := 0 to n-1 do\n        C[i,j] := C[i,j] + A[i,k] * B[k,j]\n```\n**Θ(n³)** multiply-adds (2n³ flops), on Θ(n²) data.\n\n**Decompositions in the lecture:**\n1. **Output data decomposition:** partition C into blocks; e.g. 2×2 blocks → **4 independent tasks**, task 1 computes C₁,₁ = A₁,₁B₁,₁ + A₁,₂B₂,₁, and so on.\n2. **Intermediate data decomposition:** first compute the 8 block products D_k,i,j = A_i,k · B_k,j (**8 tasks**), then sum pairs into C (**4 tasks**) → 8 + 4 = 12 tasks, more concurrency.\n3. Finer still: up to **n³** tasks (one per multiplication), or n² tasks (one per C element).\n\n**Why it is a good parallel candidate:** lots of work (n³) on little data (n²), so computation dominates communication. That high computation-to-data ratio is also why it is the core of Linpack-style benchmarks.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 8
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 26
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 29
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-006",
+      "front": "Gaussian elimination: what does the algorithm do, and what are the active and inactive parts of the matrix in iteration k?",
+      "back": "**Problem:** solve the linear system A·x = b (n equations, n unknowns). Gaussian elimination turns A into an **upper triangular matrix** (with 1s on the diagonal); then back-substitution gives x.\n\n```\nfor k := 0 to n-1 do                  /* outer loop */\n  for j := k+1 to n-1 do\n    A[k,j] := A[k,j] / A[k,k]          /* division step */\n  y[k] := b[k] / A[k,k]\n  A[k,k] := 1\n  for i := k+1 to n-1 do\n    for j := k+1 to n-1 do\n      A[i,j] := A[i,j] - A[i,k] * A[k,j]   /* elimination step */\n    b[i] := b[i] - A[i,k] * y[k]\n    A[i,k] := 0\n```\n\n**In iteration k (figure):**\n- **Row k** is divided by the pivot A[k,k] (**division step**).\n- For every row i > k, the multiple A[i,k] of row k is **subtracted**: A[i,j] := A[i,j] − A[i,k]·A[k,j] (**elimination step**).\n- The **active part** is the lower-right (n−k−1)×(n−k−1) submatrix: it is updated. The rows/columns above and left of it are the **inactive part**: already finished.\n\n**Complexity:** about (2/3)n³ flops, Θ(n³).\n**Parallelism:** within iteration k, all elimination updates A[i,j] are independent, but **iteration k+1 depends on iteration k**. The active part **shrinks**, so work per iteration decreases: with a block distribution, processes owning the top rows go idle, which is why **cyclic** distributions are used for load balance.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 9,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-007",
+      "front": "Floyd's all-pairs shortest path algorithm: give the recurrence and the algorithm. What is its complexity and where is the parallelism?",
+      "back": "**Goal:** compute the shortest path lengths between **all pairs of vertices** of a graph G = (V, E) with adjacency (weight) matrix A.\n\n**Recurrence:** d⁽ᵏ⁾ᵢ,ⱼ = length of the shortest path from vᵢ to vⱼ using only intermediate vertices from {v₁, …, v_k}.\n- k = 0: d⁽⁰⁾ᵢ,ⱼ = w(vᵢ, vⱼ) (the edge weight, ∞ if no edge)\n- k ≥ 1: **d⁽ᵏ⁾ᵢ,ⱼ = min( d⁽ᵏ⁻¹⁾ᵢ,ⱼ , d⁽ᵏ⁻¹⁾ᵢ,ₖ + d⁽ᵏ⁻¹⁾ₖ,ⱼ )**\n  (either avoid v_k, or go via v_k)\n\n```\nprocedure FLOYD_ALL_PAIRS_SP(A)\n  D(0) := A\n  for k := 1 to n do\n    for i := 1 to n do\n      for j := 1 to n do\n        d(k)[i,j] := min(d(k-1)[i,j], d(k-1)[i,k] + d(k-1)[k,j])\n```\n\n**Complexity:** **Θ(n³)** time, Θ(n²) memory (D can be updated in place).\n\n**Parallelism:** for a fixed k, **all n² updates (i, j) are independent**: each needs only its own old value, **row k and column k** of D⁽ᵏ⁻¹⁾. So each outer iteration is a parallel step of n² tasks, but the **k loop is sequential**. In a 2D block decomposition, the processes owning row k and column k must **broadcast** them in every iteration.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 10
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-008",
+      "front": "Exercise: Run one iteration (k = 1, via vertex 1) of Floyd's algorithm on this 3-vertex graph: edges 1→2 weight 4, 2→3 weight 1, 3→1 weight 2, 1→3 weight 7 (no others).",
+      "back": "**D⁽⁰⁾** (rows = from, columns = to, ∞ = no edge):\n\n| | 1 | 2 | 3 |\n|---|---|---|---|\n| **1** | 0 | 4 | 7 |\n| **2** | ∞ | 0 | 1 |\n| **3** | 2 | ∞ | 0 |\n\n**k = 1:** d⁽¹⁾ᵢ,ⱼ = min(d⁽⁰⁾ᵢ,ⱼ, d⁽⁰⁾ᵢ,₁ + d⁽⁰⁾₁,ⱼ). Only rows whose entry in column 1 is finite can improve: row 3 (d₃,₁ = 2).\n- d₃,₂ = min(∞, 2 + 4) = **6** (path 3→1→2)\n- d₃,₃ = min(0, 2 + 7) = 0\n- Row 2: d₂,₁ = ∞, nothing changes.\n\n**D⁽¹⁾:**\n\n| | 1 | 2 | 3 |\n|---|---|---|---|\n| **1** | 0 | 4 | 7 |\n| **2** | ∞ | 0 | 1 |\n| **3** | 2 | **6** | 0 |\n\n*Continuing* (k = 2): d₁,₃ = min(7, 4 + 1) = **5**, d₂,₁ stays ∞ for now; (k = 3): d₂,₁ = min(∞, 1 + 2) = **3**, d₁,₁ = 0.\n\n**Parallel view:** in iteration k each of the 9 entries could be updated by its own task, all reading row k and column k, which do not change in iteration k (d_k,k = 0).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 10
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-009",
+      "front": "Quicksort: describe the algorithm and why it fits recursive decomposition. What does the slide's figure show?",
+      "back": "```\nprocedure QUICKSORT(A, q, r)\n  if q < r then\n    x := A[q]                 /* pivot = first element */\n    s := q\n    for i := q+1 to r do\n      if A[i] <= x then\n        s := s + 1\n        swap(A[s], A[i])\n    swap(A[q], A[s])          /* pivot to its final position s */\n    QUICKSORT(A, q, s)\n    QUICKSORT(A, s+1, r)\n```\n**Partition:** elements ≤ pivot end up left of position s, larger ones right of it; the pivot lands in its **final position**.\n\n**Figure** (array 3 2 1 5 8 4 3 7): (a) pivot 3 → (b) after partitioning: 1 2 3 | 5 8 4 3 7, pivot 3 in final place … (e) sorted 1 2 3 3 4 5 7 8.\n\n**Why recursive decomposition:** after partitioning, the **two subarrays are independent subproblems**, so each recursive call can be a separate task. The task graph is a **tree**; concurrency **grows as recursion deepens** (1, 2, 4, … tasks).\n\n**Limitation:** the first partition is **sequential, Θ(n)**, so with only this decomposition T_P ≥ Θ(n) (and the speedup is at most Θ(log n)). Parallelizing the partition step itself is needed for more. Bad pivots give unbalanced subtrees.\n\n*Slide note:* line 14 calls QUICKSORT(A, q, s), which includes the pivot again; correct but it could be s−1.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 11,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 31
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-010",
+      "front": "Database query example: how can the query MODEL = \"CIVIC\" AND YEAR = 2001 AND (COLOR = \"GREEN\" OR COLOR = \"WHITE\") be decomposed into tasks?",
+      "back": "**Idea:** each task produces an **intermediate table** of the records satisfying one clause; edges mean the output of one task is needed by the next.\n\n**Decomposition 1 (slide 13), 7 tasks:**\n- Level 1 (4 independent tasks): **Civic** → {4523, 6734, 4395, 7352}; **2001**; **White** → {3476, 6734}; **Green** → {7623, 9834, 5342, 8354}\n- Level 2: **Civic AND 2001** → {6734, 4395}; **White OR Green** → {3476, 7623, 9834, 6734, 5342, 8354}\n- Level 3: **Civic AND 2001 AND (White OR Green)** → **6734** (Civic, 2001, White)\n\n**Decomposition 2 (slide 14):** a chain: White OR Green → 2001 AND (White or Green) → Civic AND that. Same 7 tasks, but **4 levels** instead of 3.\n\n**Point:** the **same problem can be decomposed in different ways**, and **different decompositions can differ significantly in parallel performance** (critical path, concurrency).\n\n**Slide error:** the \"2001\" table lists 7623, 6734, 5342, 3845, 4395 but **misses 9834** (Prius, 2001, Green). Because of that, the \"2001 AND (White or Green)\" table on slide 14 also misses 9834. The final answer (6734) is unaffected, since 9834 is not a Civic.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 13,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 12
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 14
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-011",
+      "front": "What is the critical path length of a task dependency graph, and why does it matter?",
+      "back": "- A **directed path** in the task dependency graph is a **sequence of tasks that must be processed one after the other**.\n- The **longest such path determines the shortest time** in which the program can be executed in parallel, no matter how many processors are available.\n- The **length of the longest path** is the **critical path length**. With weighted nodes (task times), length = **sum of the weights** along the path.\n\n**Why it matters:**\n- **Lower bound on parallel time:** T_P ≥ critical path length.\n- **Upper bound on speedup:** S ≤ total work / critical path length (= the average degree of concurrency).\n- To shorten the parallel time, you must **shorten the critical path** (restructure the decomposition), not just add processors.\n- Tasks on the critical path should be **scheduled as soon as they become ready** (a mapping guideline).\n\n*Example:* a graph whose tasks have weights 10 → 9 → 8 along the longest path has critical path length 27: even with infinitely many processors, it takes at least 27 time units.\n\nRelated concept (beyond the slide): in the **work-span** model, total work T₁ and span T∞ (critical path) give T_P ≥ max(T₁/p, T∞).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 15,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-012",
+      "front": "Exercise (slide 15): For the two task dependency graphs of the database query, what are the critical path lengths (using the node weights), and what is the shortest parallel time if each task takes 10 time units?",
+      "back": "**Graph (a)** (decomposition 1): Tasks 1–4 have weight 10. Task 6 (weight 9) needs tasks 4 and 3; task 5 (weight 6) needs tasks 2 and 1; task 7 (weight 8) needs tasks 6 and 5.\n- Longest path: 10 → 9 → 8 = **27** (e.g. Task 4 → Task 6 → Task 7)\n\n**Graph (b)** (decomposition 2): Task 5 (6) needs tasks 2 and 1; task 6 (11) needs task 3 and task 5; task 7 (7) needs task 4 and task 6.\n- Longest path: 10 → 6 → 11 → 7 = **34** (Task 1 → Task 5 → Task 6 → Task 7)\n\n**If each task takes 10 time units**, only the number of levels counts:\n- (a): 3 tasks on the longest path → **30 time units**\n- (b): 4 tasks on the longest path → **40 time units**\n\n**Conclusion:** decomposition (a) is better for parallel execution: its critical path is shorter, although both have 7 tasks and about the same total work (63 vs 64).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 15,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 23
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-013",
+      "front": "Exercise (slide 15): How many processors are needed to reach the minimum parallel time for each database decomposition (each task 10 time units)? What is the maximum degree of concurrency?",
+      "back": "**Maximum degree of concurrency:** in both graphs, the 4 leaf tasks (1–4) are ready at the start → **4** for both.\n\n**Processors needed for the minimum time** (my own scheduling, the slide only asks the question):\n\n**Graph (a), min. time 30:** tasks 5 and 6 must both run in [10, 20], so **all four** leaf tasks must be done by t = 10 → **4 processors** needed.\n| time | P0 | P1 | P2 | P3 |\n|---|---|---|---|---|\n| 0–10 | T1 | T2 | T3 | T4 |\n| 10–20 | T5 | T6 | – | – |\n| 20–30 | T7 | – | – | – |\n\n**Graph (b), min. time 40:** T5 needs T1, T2 by t = 10; T6 runs at [20, 30] and needs T3; T7 at [30, 40] needs T4. So T3 and T4 can be **delayed** → **2 processors** suffice:\n| time | P0 | P1 |\n|---|---|---|\n| 0–10 | T1 | T2 |\n| 10–20 | T5 | T3 |\n| 20–30 | T6 | T4 |\n| 30–40 | T7 | – |\n\nSo the \"obvious\" answer of 4 is right for (a), but (b) reaches its (longer) minimum time with only 2 processors. The maximum degree of concurrency is an upper limit on useful processors, not always the number needed.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 15,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 16
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-014",
+      "front": "Define the maximum and average degree of concurrency. How does granularity affect them?",
+      "back": "- **Degree of concurrency:** the **number of tasks that can be executed in parallel**.\n- **Maximum degree of concurrency:** the **maximum number of such tasks at any point during execution** (it can change over time).\n- **Average degree of concurrency:** the **average number of tasks that can be processed in parallel over the execution** of the program:\n\n**average degree of concurrency = total work / critical path length**\n\n(total work = sum of all node weights).\n\n**Granularity:** the degree of concurrency **increases as the decomposition becomes finer** in granularity, and vice versa.\n\n*Example:* a graph with 8 independent tasks of weight 1 feeding a final task of weight 1: total work 9, critical path 2 → average concurrency **4.5**, maximum **8**.\n\n**Why it matters:** the average degree of concurrency is the **maximum possible speedup** (ignoring overheads) for that decomposition; using more processors than the maximum degree of concurrency gains nothing. A decomposition with a **short critical path** and **high average concurrency** is better.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 16
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 15
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-015",
+      "front": "Exercise (slide 16): What is the average degree of concurrency of the two database query decompositions? Compute it both with the node weights and with identical task times.",
+      "back": "**Formula:** average degree of concurrency = **total work / critical path length**.\n\n**With the node weights from the graphs:**\n- (a): total work = 4·10 + 9 + 6 + 8 = **63**, critical path = **27** → 63/27 ≈ **2.33**\n- (b): total work = 4·10 + 6 + 11 + 7 = **64**, critical path = **34** → 64/34 ≈ **1.88**\n\n**With identical task times** (as slide 16 asks: \"assuming each task takes identical processing time\"), only task counts matter: 7 tasks in each.\n- (a): 3 levels → 7/3 ≈ **2.33**\n- (b): 4 levels → 7/4 = **1.75**\n\n**Maximum degree of concurrency:** **4** in both (the four clause tasks at the start).\n\n**Interpretation:** decomposition (a) can on average keep about 2.3 processors busy; decomposition (b) less than 2. So even with the same tasks and work, (a) **gives more parallelism** because its tree is **wider and shallower**. Without overheads, the speedup of (a) is at most about 2.33.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 16
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 15,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-016",
+      "front": "What limits parallel performance, even if we make the decomposition finer and finer?",
+      "back": "It **seems** that parallel time could be made **arbitrarily small by making the decomposition finer**. But:\n\n1. **Inherent bound on granularity:** a computation cannot be split infinitely. *Example:* for dense matrix-vector multiplication there can be **no more than n² concurrent tasks** (one per multiplication A[i,j]·x[j]); and the n products for one y[i] must still be summed (log n steps at best).\n2. **Communication overhead:** concurrent tasks **may have to exchange data** with other tasks. Finer tasks mean **more communication relative to computation**.\n3. (From the dependency graph) the **critical path** cannot be shortened by finer splitting if the dependencies are inherently sequential.\n\n**The trade-off between the granularity of a decomposition and the associated overheads often determines performance bounds.**\n\n*Numbers:* n = 1000 mat-vec. 1000 row tasks: each does 1000 multiply-adds and needs x (1000 words). 10⁶ element tasks: each does 1 multiplication but then 1000 values per row must be combined: the reduction and communication cost would dwarf the single flop. Somewhere in between (e.g. one block of rows per processor) is optimal.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 17
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-017",
+      "front": "What is a task interaction graph? How does it differ from a task dependency graph?",
+      "back": "In a decomposition, **subtasks generally exchange data with others**.\n*Example:* even in the trivial decomposition of dense matrix-vector multiplication, if the vector is **not replicated across all tasks**, they must **communicate elements of the vector**.\n\n**Task interaction graph:** **nodes = tasks**, **edges = interactions / data exchange** between tasks. Edges are usually **undirected** (they can be directed for one-way interactions), and can be weighted by the amount of data.\n\n**Difference:**\n- **Task interaction graphs represent data dependencies** (who needs to exchange data with whom).\n- **Task dependency graphs represent control dependencies** (which task must finish before another can start).\n\nThey are independent: tasks can be fully parallel (no dependency edges) and still interact heavily.\n\n**Slide example:** sparse matrix-vector multiplication with 12 tasks (one per row). Task i owns row i and b[i]; there is an edge i–j if **A[i,j] ≠ 0**, because task i needs b[j]. Figure (b) shows the resulting irregular graph: e.g. node 6 has many neighbours, node 11 only one.\n\n**Use:** the interaction graph is used for **mapping**: put tasks that interact a lot on the same process to minimize communication.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 18,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-018",
+      "front": "How do granularity and communication overhead relate? Explain the sparse matrix example with node 0 vs nodes {0, 4, 5}.",
+      "back": "**General rule:** the **finer the granularity**, the **larger the overhead** (communication) **as a ratio of the useful work** of a task.\n\n**Example (sparse matrix-vector product):** assume each **node takes unit time** to process and each **interaction (edge) costs an overhead of unit time**.\n\n- **Node 0 as an independent task:** useful computation **1** time unit, communication **3** time units (node 0 has 3 edges: to 1, 4 and 8). Ratio comm/comp = **3**.\n- **Nodes 0, 4 and 5 as one task** (circled in red): useful computation **3** time units, communication **5** time units (**five edges** leave the group; edges *inside* the group, like 0–4 and 4–5, cost nothing). Ratio = **5/3 ≈ 1.67**.\n\n**Clearly a more favorable ratio** than in the first case.\n\n**Why:** grouping turns **internal edges into local memory accesses**. Computation grows with the **number of nodes (volume)**, communication only with the **edges crossing the boundary (surface)**. This **surface-to-volume** effect is why coarser tasks, and partitions with a small edge-cut, communicate less per unit of work.\n\nThe downside: fewer, larger tasks → less concurrency.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 19,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-019",
+      "front": "What is the difference between tasks and processes in mapping? Why is a mapping needed at all?",
+      "back": "**Why mapping:** in general, **the number of tasks in a decomposition exceeds the number of processing elements available**. So a parallel algorithm must also provide a **mapping of tasks to processes**.\n\n**Tasks vs processes:**\n- We often (but not always) talk about mapping **tasks to processes**, not to processors. Typical **programming APIs do not allow easy binding of tasks to physical processors**.\n- Instead we **aggregate tasks into processes** and **rely on the system to map processes to physical processors**.\n- \"Process\" here is **not the UNIX sense of a process**; it simply means **a collection of tasks and associated data** (could be a thread, an MPI rank, etc.).\n\nSo there are two steps: **tasks → processes** (our design decision), **processes → processors** (usually the OS/runtime, typically one process per processor).\n\n*Example:* 1000 row tasks of a mat-vec mapped to 4 MPI processes: process 0 gets rows 0–249, process 1 rows 250–499, … Each MPI process is then pinned to one core by the runtime.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 20
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-020",
+      "front": "What determines a good mapping of tasks to processes? Which criteria must it balance, and why do they conflict?",
+      "back": "**Appropriate mapping is critical** to the parallel performance of an algorithm. Mappings are determined by **both** graphs:\n- the **task dependency graph** ensures that **work is equally spread across all processes at any point** (minimum **idling**, optimal **load balance**);\n- the **task interaction graph** makes sure processes need **minimum interaction** with other processes (minimum **communication**).\n\n**An appropriate mapping minimizes parallel execution time by:**\n1. **Mapping independent tasks to different processes** (to use the concurrency).\n2. **Assigning tasks on the critical path to processes as soon as they become available.**\n3. **Minimizing interaction between processes** by mapping **tasks with dense interactions to the same process**.\n\n**Conflict:** these criteria often work against each other. *Extreme example:* a decomposition into **one task** (or no decomposition at all) **minimizes interaction**, but gives **no speedup at all**. Conversely, spreading interacting tasks over all processes for maximum concurrency increases communication.\n\nSo mapping is a **trade-off** between load balance/concurrency and communication.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 21
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 22
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-021",
+      "front": "How were the database query tasks mapped to 4 processes on slide 23? What is the general method?",
+      "back": "**Method:** view the dependency graph in terms of **levels**: **no two nodes in a level have dependencies** between them. **Tasks within a single level are assigned to different processes.**\n\n**Mapping (a)** (3 levels):\n- Level 1: Task 4 → P3, Task 3 → P2, Task 2 → P1, Task 1 → P0\n- Level 2: Task 6 → P2, Task 5 → P0\n- Level 3: Task 7 → P0\n\n**Mapping (b)** (4 levels):\n- Level 1: Task 4 → P3, Task 3 → P2, Task 2 → P1, Task 1 → P0\n- Then Task 5 → P0, Task 6 → P0, Task 7 → P0\n\n**Why these choices** (my explanation): a task is placed on the process that **already holds one of its inputs**. E.g. in (a), Task 6 goes to P2 (which ran Task 3), so only Task 4's result must be sent; Task 5 goes to P0 (which ran Task 1). Task 7 ends up on P0, so only Task 6's result travels from P2. This **reduces communication** while keeping level-parallel tasks on **different processes**.\n\n**Note:** in (b), P1–P3 are **idle** after the first level: the chain structure of decomposition (b) leaves little to parallelize.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 23,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-022",
+      "front": "Which decomposition techniques are there? Give a one-line description and an example of each.",
+      "back": "There is **no single recipe** that works for all problems, but a set of **commonly used techniques** applies to broad classes of problems:\n\n| Technique | Idea | Example |\n|---|---|---|\n| **Data decomposition** | partition the **data** (input, output or intermediate) and derive tasks from it | matrix multiplication by blocks of C |\n| **Recursive decomposition** | **divide-and-conquer**: split into independent subproblems recursively | quicksort, recursive min/sum |\n| **Exploratory decomposition** | split the **search space** and explore parts in parallel | 15-puzzle, game tree search |\n| **Speculative decomposition** | start tasks **before knowing if they are needed** (or before dependencies are known), roll back if wrong | discrete event simulation, branch speculation, JavaScript TLS |\n\n- Data and recursive decomposition are **general-purpose** (most problems).\n- Exploratory and speculative are **special-purpose** (specific problem classes).\n- Techniques can be **combined** (hybrid decomposition), e.g. data decomposition at the top level and recursive decomposition inside each part.\n\nData decomposition is mainly covered in the next lecture.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 24
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-023",
+      "front": "What is data decomposition? Describe output data decomposition.",
+      "back": "**Data decomposition** (the most common technique for problems on large data):\n1. **Identify the data** on which computations are performed.\n2. **Partition this data** across various tasks.\n3. This **partitioning induces a decomposition of the problem** (the work follows the data).\n\nData can be partitioned in various ways, which **critically impacts the performance** of a parallel algorithm.\n\n**Output data decomposition:**\n- Often **each element of the output can be computed independently** of the others (simply as a function of the input).\n- A **partition of the output across tasks** then decomposes the problem **naturally**: each task computes its part of the output.\n\n*Examples:*\n- **Matrix multiplication:** partition C into blocks; task (i, j) computes block C_i,j.\n- **Matrix-vector:** task i computes y[i].\n- **Image filtering:** each task computes the output pixels of its image region.\n\n**Combined with the owner computes rule:** the process that owns an output element computes it. Input data needed by several tasks may need to be **replicated or communicated** (e.g. all of x in mat-vec).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 25
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-024",
+      "front": "Output data decomposition example: decompose the multiplication of two n×n matrices into 4 tasks. What does each task compute and read?",
+      "back": "Partition A, B and C into **2×2 blocks** of size (n/2)×(n/2):\n\n(A₁,₁ A₁,₂ ; A₂,₁ A₂,₂) · (B₁,₁ B₁,₂ ; B₂,₁ B₂,₂) → (C₁,₁ C₁,₂ ; C₂,₁ C₂,₂)\n\n**Tasks (one per output block):**\n- **Task 1:** C₁,₁ = A₁,₁B₁,₁ + A₁,₂B₂,₁\n- **Task 2:** C₁,₂ = A₁,₁B₁,₂ + A₁,₂B₂,₂\n- **Task 3:** C₂,₁ = A₂,₁B₁,₁ + A₂,₂B₂,₁\n- **Task 4:** C₂,₂ = A₂,₁B₁,₂ + A₂,₂B₂,₂\n\n**Properties:**\n- The 4 tasks are **fully independent** (no dependency edges): maximum degree of concurrency 4.\n- Each task does **2 block multiplications** = 2·(n/2)³·2 = n³/2 flops, a quarter of the total.\n- Each task **reads one block-row of A and one block-column of B** (half of A and half of B); every input block is needed by **2 tasks**, so inputs are **shared** (read-only interaction) or must be replicated/communicated.\n- Each task **writes only its own block** of C (owner computes): no write conflicts.\n\nWith a k×k block grid you get k² tasks; the intermediate data decomposition gives more tasks (8 + 4).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 26
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-025",
+      "front": "What is input data partitioning? When is it the natural choice? Give an example.",
+      "back": "**Input data partitioning:**\n- **Generally applicable if each output can be naturally computed as a function of the input.**\n- In many cases it is **the only natural decomposition**, because the **output is not clearly known a priori**, e.g. **finding the minimum in a list**, **sorting a given list**, etc. (The output is a single value, or its positions are unknown until the end.)\n- **A task is associated with each input data partition.** The task performs **as much of the computation as possible with its part of the data**. **Subsequent processing combines these partial results.**\n\n*Example 1:* minimum of n numbers with p tasks: task i finds the minimum of its n/p numbers; then the p partial minima are combined (tree reduction, log p steps).\n\n*Example 2 (classic, Grama):* counting how often each of a set of item-sets occurs in a large transaction database: partition the **transactions** (input) among tasks; each task counts all item-sets in its part; finally the counts are **added up**.\n\n*Example 3:* sorting: each task sorts its chunk of the input, then the sorted chunks are merged.\n\n**Owner computes rule** for input decomposition: all computations that use a process's input data are done by that process.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 27
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 30
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-026",
+      "front": "What is intermediate data partitioning? Show how it applies to matrix multiplication (8 + 4 tasks).",
+      "back": "A computation can often be viewed as a **sequence of transformations from input to output**. Then it can pay off to use **an intermediate stage as the basis for decomposition**.\n\n**Matrix multiplication with 2×2 blocks** via intermediate matrices **D_k,i,j = A_i,k · B_k,j**:\n\n**Stage I: 8 tasks** (block products, all independent):\n| Task | | Task | |\n|---|---|---|---|\n| 01 | D₁,₁,₁ = A₁,₁B₁,₁ | 02 | D₂,₁,₁ = A₁,₂B₂,₁ |\n| 03 | D₁,₁,₂ = A₁,₁B₁,₂ | 04 | D₂,₁,₂ = A₁,₂B₂,₂ |\n| 05 | D₁,₂,₁ = A₂,₁B₁,₁ | 06 | D₂,₂,₁ = A₂,₂B₂,₁ |\n| 07 | D₁,₂,₂ = A₂,₁B₁,₂ | 08 | D₂,₂,₂ = A₂,₂B₂,₂ |\n\n**Stage II: 4 tasks** (additions): C_i,j = D₁,i,j + D₂,i,j, e.g. Task 09: C₁,₁ = D₁,₁,₁ + D₂,₁,₁.\n\n**Dependency graph:** each stage-II task depends on **two** stage-I tasks. Concurrency is **8** (vs 4 for output decomposition), at the cost of extra memory for D and a second stage.\n\n**Slide error:** in the Stage I/II matrices on slide 29, the bottom-left entries read D₁,₂,₂ and D₂,₂,₂; they should be **D₁,₂,₁** and **D₂,₂,₁** (the task list below them is correct). Task 12 is also written \"C₂,,₂\".",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 29,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 28
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-027",
+      "front": "What is the owner computes rule? What does it imply for input and for output data decomposition?",
+      "back": "**Owner computes rule:** **the process assigned a particular data item is responsible for all computation associated with it.**\n\n- **Input data decomposition:** all computations that **use the input data** owned by a process are performed by **that process**. *Example:* a process owning a chunk of transactions counts all item-sets in those transactions; another process then has to combine the partial counts.\n- **Output data decomposition:** the **output is computed by the process to which the output data is assigned**. *Example:* the process owning block C₁,₁ computes C₁,₁ = A₁,₁B₁,₁ + A₁,₂B₂,₁, fetching the A and B blocks it needs.\n\n**Why it is used:**\n- Clear responsibility: **no write conflicts**, since only the owner writes its data.\n- Mapping follows from the data distribution: decide who owns what, and the work assignment follows.\n- Data locality: the owner has its data in local memory.\n\n**Consequence:** data owned by others must be **communicated** (distributed memory) or **read from shared memory**, which the interaction graph captures.\n\n(The slide's \"assined\" is a typo for *assigned*.)",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 30
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-028",
+      "front": "What is recursive decomposition? Explain it with quicksort.",
+      "back": "**Recursive decomposition:**\n- Suited to problems that are solved with a **divide-and-conquer** strategy.\n- A problem is **first decomposed into a set of subproblems**.\n- These **subproblems are recursively decomposed further** until a **desired granularity** is reached.\n- Each subproblem is a task; the task dependency graph is a **tree**.\n\n**Quicksort example** (figure, sorting 5 12 11 1 10 6 8 3 7 4 9 2):\n1. Pick a pivot (shaded, 5) and **partition**: the figure splits it into 1 3 4 2 (smaller than 5) and 5 12 11 10 6 8 7 9 (the rest).\n2. The two parts are **independent subproblems**: sort them as separate tasks, each with its own pivot.\n3. Repeat until subarrays have one element (or are small enough to sort sequentially).\n\n**Task tree:** level 0 has 1 task, level 1 has 2, level 2 has 4, … so concurrency **grows with depth**.\n\n**Notes:**\n- The top-level partition is **serial** (Θ(n)), which limits speedup.\n- The tree is **unbalanced** if pivots are bad (as in the figure, where the right side is deeper), giving **non-uniform task sizes**: dynamic mapping helps.\n- Stop recursing (switch to serial sort) below some size, to avoid tiny tasks with large overhead.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 31,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-029",
+      "front": "Recursive decomposition example: finding the minimum of a list. Give the serial loop, the recursive version and the task dependency graph for {4, 9, 1, 7, 8, 11, 2, 12}.",
+      "back": "**Serial loop:**\n```\nmin := A[0]\nfor i := 1 to n-1 do\n  if A[i] < min then min := A[i]\n```\nThis is a sequential chain: n−1 dependent comparisons, **no parallelism as written**.\n\n**Recursive version** (works for **any associative operation**: min, sum, AND, …):\n```\nprocedure RECURSIVE_MIN(A, n)\n  if n = 1 then min := A[0]\n  else\n    lmin := RECURSIVE_MIN(A, n/2)\n    rmin := RECURSIVE_MIN(&A[n/2], n - n/2)\n    if lmin < rmin then min := lmin else min := rmin\n  return min\n```\nThe two recursive calls are **independent tasks**.\n\n**Task graph for {4, 9, 1, 7, 8, 11, 2, 12}:** a binary tree with\n- leaves: min(4,9) = 4, min(1,7) = 1, min(8,11) = 8, min(2,12) = 2\n- next level: min(4,1) = 1, min(8,2) = 2\n- root: min(1,2) = **1**\n\n**Analysis:** 7 comparisons in total (same as serial), but the critical path is only **log₂ 8 = 3** levels. Average concurrency = 7/3 ≈ 2.3; maximum concurrency = 4.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 33,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 32
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-030",
+      "front": "Exercise: Use recursive decomposition to sum 16 numbers. Draw (describe) the task graph. What are the critical path length, total work, maximum and average degree of concurrency, and the time on 4 processors?",
+      "back": "**Task graph:** a balanced binary tree. Leaves: 8 tasks each adding a pair; then 4 tasks, 2 tasks, 1 root task. Each task does **one addition** (unit time).\n\n- **Total work:** 8 + 4 + 2 + 1 = **15 additions** (= n − 1, the same as serial).\n- **Critical path length:** **4** levels (log₂ 16).\n- **Maximum degree of concurrency:** **8** (the first level).\n- **Average degree of concurrency:** 15 / 4 ≈ **3.75**.\n\n**On 4 processors** (level by level):\n| Level | Tasks | Time steps on 4 processors |\n|---|---|---|\n| 1 | 8 | 2 |\n| 2 | 4 | 1 |\n| 3 | 2 | 1 |\n| 4 | 1 | 1 |\nTotal **5 time units** → speedup 15/5 = **3**, efficiency 0.75.\n\n**Better on 4 processors** (coarser grain): each processor first adds its 4 numbers sequentially (3 steps), then a tree of the 4 partial sums (2 steps) → also 5 steps, but with far fewer interactions between processes (only the 3 partial sums are combined across processes). With larger n this local-first approach becomes clearly better: n/p − 1 + log p.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 33
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 16
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-031",
+      "front": "What is exploratory decomposition? Which kinds of problems use it?",
+      "back": "**Exploratory decomposition:**\n- Used when **the decomposition of the problem goes hand-in-hand with its execution**: the tasks are not known upfront but are generated while running.\n- These problems typically involve the **exploration (search) of a state space of solutions**.\n- The **search space is partitioned** into parts, and the parts are **explored concurrently**; when one task finds a solution, the others can be **terminated**.\n\n**Problem classes:**\n- **Discrete optimization problems:** 0/1 integer programming, **QAP** (quadratic assignment problem), etc.\n- **Theorem proving.**\n- **Game playing** (game tree search, e.g. chess).\n- Puzzles such as the **15-puzzle**.\n\n**Difference to data decomposition:** with data decomposition all tasks must finish and **all their work is useful**. With exploratory decomposition, **unfinished tasks are abandoned** when a solution is found. Therefore the **total amount of work can differ** from the serial algorithm, giving **anomalous** super- or sub-linear speedups.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 34
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-032",
+      "front": "Exploratory decomposition example: the 15-puzzle. How is the state space explored in parallel?",
+      "back": "**15-puzzle:** a 4×4 tile puzzle with tiles 1–15 and one blank. A move slides a neighbouring tile into the blank. Goal: reach the ordered configuration (1 2 3 4 / 5 6 7 8 / 9 10 11 12 / 13 14 15 _).\n\n**Slide example (three moves):**\n- (a) blank in the middle of row 2 (where 7 belongs) → move **7 up**\n- (b) → move **11 left**\n- (c) → move **12 up**\n- (d) solved.\n\n**Parallel search (slide 36):**\n- From the initial state, **generate the successor states** (one per possible move). Here **4 successors** → **task 1 … task 4**, each an independent subtree of the state space.\n- Each task **explores its subtree** (e.g. with DFS or a heuristic search), generating further successor states.\n- When one task finds the goal state (in the figure, in task 4's subtree), **all tasks terminate**.\n\n**Properties:** the tasks are **generated dynamically**, their **sizes are unknown in advance** (some subtrees are huge, some contain the solution at shallow depth), so **dynamic load balancing** is needed. The amount of work done can be **more or less** than the serial search, depending on where the solution lies.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 36,
+          "show": true
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 35
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-033",
+      "front": "Exploratory decomposition can give anomalous speedups. Explain the two cases on slide 37 (serial work 2m+1 vs 1, and m vs 4m).",
+      "back": "The search tree has a root with **4 subtrees**, each with **m** nodes; the parallel version gives **one subtree to each of 4 processes**, while the serial search explores subtrees left to right (DFS).\n\n**Case 1 (left): superlinear.** The solution is the **first node of the third subtree**.\n- **Serial work: 2m + 1** (explore subtrees 1 and 2 completely, then 1 node of subtree 3).\n- **Parallel:** process 3 finds it at its **first step**: **parallel time 1** (the slide says \"total parallel work: 1\"; strictly, all 4 processes do 1 step each, about 4 units of work).\n- Speedup ≈ (2m + 1) / 1, far more than 4.\n\n**Case 2 (right): sublinear.** The solution is the **last node of the first subtree**.\n- **Serial work: m** (it finds it at the end of subtree 1).\n- **Parallel:** process 1 needs m steps as well; meanwhile the other 3 processes uselessly explore m nodes each → **total parallel work 4m**, parallel time m.\n- Speedup = m / m = **1** with 4 processes: efficiency 0.25.\n\n**Lesson:** with exploratory decomposition, **the amount of work done by the parallel formulation can change**, which gives **super- or sub-linear speedups**. It depends on where the solution is, not only on the algorithm.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 37,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-034",
+      "front": "What is speculative decomposition? What are the conservative and optimistic approaches?",
+      "back": "**When used:** in some applications, **dependencies between tasks are not known a priori**. For such applications it is **impossible to identify independent tasks** in advance.\n\n*Typical case:* a program branches on the result of a computation: the next task depends on that result, which is not known until the computation finishes.\n\n**Two approaches:**\n1. **Conservative approaches:** identify independent tasks **only when they are guaranteed to have no dependencies**. Safe, but **may yield little concurrency**.\n2. **Optimistic approaches:** **schedule tasks even when they may potentially be erroneous** (speculate). If the speculation turns out wrong, the work must be **undone**: optimistic approaches **may require a roll-back mechanism** in case of an error.\n\n**Variant (beyond the slide):** speculatively run **all branches** of a choice (e.g. both outcomes of a switch) and keep the one that turns out to be right, wasting the rest.\n\n*Everyday analogy:* a CPU's **branch prediction** executes instructions past a branch speculatively and flushes them on a misprediction. That is the optimistic approach in hardware.\n\n**Cost:** wasted work for wrong speculations, plus the **bookkeeping** needed to detect conflicts and roll back.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 38
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-035",
+      "front": "Speculative decomposition example: discrete event simulation. How does it work and why is speculation needed?",
+      "back": "**Discrete event simulation:**\n- The central data structure is a **time-ordered event list**.\n- **Events are extracted precisely in time order, processed**, and if required, **new events are inserted back** into the event list.\n- *Example:* simulating a **network of nodes** (an assembly line, or a computer network through which packets pass). The figure: inputs A and B feed components C, D, E, F, which feed G and H, which feed I (output).\n- The task is to **simulate the behavior of the network for various inputs and node delay parameters** (networks may become **unstable** for some values of service rates, queue sizes, etc.).\n\n**Why speculation:** processing an event may **create new events earlier** than events another processor is already handling. Strictly sequential time order gives almost no parallelism. Parallel simulation lets different components (C, D, E, …) **process their events optimistically**, assuming no earlier event will arrive.\n\n**An optimistic scheduling of events may have to be rolled back:** if a component later receives an event with a time stamp **earlier** than its current simulated time (a \"straggler\"), it must **undo** the events it processed after that time and re-execute them (the Time Warp approach, beyond the slide). If such conflicts are rare, a lot of parallelism is gained.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 39,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-036",
+      "front": "Speculative decomposition in JavaScript (thread-level speculation): what is the idea, and what do the results show?",
+      "back": "**Goal:** **dynamically extract parallelism from JavaScript code**, which is written sequentially (research from BTH; the lecturer's group).\n\n**Idea (thread-level speculation, TLS):**\n- **Function calls are executed speculatively as threads in parallel**, although the program is sequential. The figure shows the call tree (f0 → f01, f02, f03; f01 calls f011 in a loop, then f012) with its **sequential ordering**.\n- Each speculative thread **records its reads and writes**. If thread 1 reads x (e.g. x = 7) **before** an earlier (in sequential order) thread 0 writes x, the speculation is **wrong**.\n- **Conflict detection before commit:** threads commit in sequential order; on a conflict, the speculative thread is **rolled back and re-executed** with the right value.\n\n**Results (slide 41):** speedups on real web applications (Google, Facebook, YouTube, Wikipedia, …) for thread-level speculation vs **just-in-time compilation** (JSC) and **Google V8**. TLS gives clear speedups on many sites (the best around **8× for Facebook**), often more than JIT compilation; the call-depth plots show these sites have **many function calls** to speculate on.\n\n**Takeaway:** the **optimistic** approach can find parallelism automatically where dependencies are unknown statically; the price is roll-back support and wasted work on conflicts.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 40
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 41
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-037",
+      "front": "What is the difference between exploratory and speculative decomposition?",
+      "back": "Both create tasks whose work may turn out to be **unnecessary**, but for different reasons (comparison partly beyond the slides, after Grama et al.):\n\n| | **Exploratory** | **Speculative** |\n|---|---|---|\n| when used | **search** in a state space | **dependencies unknown** in advance (branches, conflicts) |\n| tasks | parts of the search space, explored in parallel | computations started **before knowing whether they are needed / valid** |\n| what happens to other tasks | stop when **a solution is found** | **roll back** (undo) if speculation was wrong; or discard the branch not taken |\n| serial work | serial algorithm stops at the first solution; parallel may do **more or less** work | parallel does **at least** the serial work, plus wasted speculative work |\n| speedup anomalies | super- **and** sub-linear | normally sub-linear (wasted work), but gains concurrency |\n\n**Key difference:** in exploratory decomposition, **all branches are legitimate parts of the search**, and the unfinished ones are simply abandoned; in speculative decomposition, the program **guesses** about something the serial program would have **known** before continuing (e.g. which branch is taken, or that no conflict occurs).\n\n*Examples:* 15-puzzle, game trees (exploratory); discrete event simulation, JavaScript TLS, branch prediction (speculative).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 34
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 38
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 37
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-038",
+      "front": "Exercise: Which decomposition technique fits best? (a) Count word frequencies in 10 GB of log files. (b) Mergesort. (c) Solve a Sudoku by trying candidate values. (d) A loop whose iterations usually, but not always, write to different array elements (indices known only at run time). (e) 2D heat simulation on a grid.",
+      "back": "**(a) Data decomposition (input partitioning).** Split the files/lines among tasks; each counts words in its part; **combine** the partial counts at the end. The output (which words, how many) is not known in advance, so input partitioning is natural.\n\n**(b) Recursive decomposition.** Divide-and-conquer: split the array in halves, sort each half as an independent task, merge. Task graph is a tree.\n\n**(c) Exploratory decomposition.** The search space of partial assignments is split: each task tries a different value for a cell and explores that subtree; stop all tasks once a solution is found. Possible anomalous speedups.\n\n**(d) Speculative decomposition (optimistic).** Run iterations in parallel assuming no conflict; **detect** if two iterations touched the same element and **roll back / re-execute** in order. (A conservative approach would run them sequentially.)\n\n**(e) Data decomposition (output partitioning)** with the **owner computes rule**: each task owns a block of the grid and computes its new values; neighbouring blocks exchange **boundary rows/columns** each time step (regular task interaction graph).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 24
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 25
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 31
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 34
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 38
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-039",
+      "front": "Characteristics of task interactions: explain read-only vs read-write and one-way vs two-way interactions.",
+      "back": "**Read-only vs read-write:**\n- **Read-only:** tasks **only read** data items associated with other tasks. *Example:* in matrix multiplication, tasks read blocks of A and B owned by others but never change them.\n- **Read-write:** tasks **read and also modify** data items associated with other tasks. *Example:* tasks updating a shared priority queue (in a parallel search), or a shared histogram.\n- **Read-write interactions are harder to code**, since they require **additional synchronization primitives** (locks, atomics) to avoid races.\n\n**One-way vs two-way:**\n- **One-way:** the interaction can be **initiated and accomplished by one of the two tasks** alone, without the other's participation. *Example:* a task fetching data from another's memory (shared memory, or one-sided MPI_Get).\n- **Two-way:** **both tasks must participate**. *Example:* MPI_Send + MPI_Recv: the receiver has to post a matching receive.\n- **One-way interactions are somewhat harder to code in message-passing APIs**, because with two-sided messaging the \"passive\" side must still post a receive, so it must know when the data is requested (often requires polling or restructuring into two-way). On shared memory, one-way is natural.\n\nFurther characteristics (slide 45): **static vs dynamic**, **regular vs irregular** interaction patterns.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 42
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 43
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-040",
+      "front": "Why do we care about task mapping? Can we just randomly assign tasks to the available processors?",
+      "back": "**Not really.** **Proper mapping is critical** because it must **minimize the parallel processing overheads**.\n\n**Recall the total overhead:** if T_p is the parallel runtime on p processors and T_s the serial runtime, then **T_o = p·T_p − T_s**: the work done by the parallel system **beyond what the serial system requires**.\n\n**Overhead sources that mapping influences:**\n- **Load imbalance** (idling): some processes get more work, the others wait.\n- **Inter-process communication:** coordination, synchronization, data sharing.\n\n**They can be at odds with each other:**\n- Putting all tasks on one process → **no communication** but maximal imbalance.\n- Spreading tasks round-robin/randomly → good balance on average, but **interacting tasks end up on different processes** → much communication.\n\n\"**Remember the holy grail**\": minimize **both** at the same time; that is the goal of every mapping technique.\n\n*Random mapping* actually balances load reasonably for many uniform tasks, but **ignores the interaction graph** (see random vs minimum-edge-cut partitioning of a mesh: the random one communicates almost every edge).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 44
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 50
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-041",
+      "front": "Why can mapping be complicated? Which characteristics of tasks and interactions must be taken into account?",
+      "back": "**Proper mapping needs to take into account the task-dependency and interaction graphs.**\n\n**From the task dependency graph:**\n- **Are the tasks available a priori?** → **static vs dynamic task generation** (all tasks known up front, or created while running, as in search).\n- **How about their computational requirements?** Are they **uniform or non-uniform**? Do we **know them a priori**?\n- **How much data is associated with each task?** (Moving a task is expensive if it has much data.)\n\n**From the task interaction graph:**\n- Are the interaction patterns **static or dynamic**?\n- Do we **know them a priori**?\n- Are they **data-instance dependent** (e.g. depend on the sparsity pattern of the input matrix)?\n- Are they **regular or irregular**?\n- Are they **read-only or read-write**?\n\n**Depending on these characteristics, different mapping techniques are required, of different complexity and cost.**\n\n*Examples:*\n- Dense mat-vec: static, uniform, regular → simple static **block distribution**.\n- Sparse mat-vec: static but irregular, instance-dependent → **graph partitioning**.\n- 15-puzzle search: dynamic, non-uniform, unknown → **dynamic load balancing**.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 45
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-042",
+      "front": "Compare the task interactions of image dithering and sparse matrix-vector multiplication.",
+      "back": "**Image dithering** (left figure): the image is split into **blocks of pixels**, one block per task, in a **regular grid** (3×3 tasks in the figure).\n- Each task interacts only with its **neighbouring blocks** (left, right, above, below), because the dithering of a pixel depends on nearby pixels.\n- The interaction pattern is **regular and static**, the same for every image → **simple**: a block mapping onto a 2D process grid gives balanced work and only nearest-neighbour communication.\n\n**Sparse matrix-vector multiplication** (right): one task per row; task i interacts with task j when **A[i,j] ≠ 0**.\n- The interaction graph is **irregular**: the number of neighbours varies (in the figure, node 6 has many edges, node 11 one).\n- It is **data-instance dependent**: a different matrix gives a different graph.\n- → **complex**: needs **graph partitioning** to balance non-zeros per process while minimizing edges cut.\n\n**Lesson:** regular interactions allow simple static mappings computed by formula; irregular ones need algorithmic partitioning (and possibly re-partitioning if the structure changes).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 46,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-043",
+      "front": "Mapping for minimum idling: explain the two mappings of 12 tasks on 4 processes in slide 47. Why does balancing load alone not minimize idling?",
+      "back": "**Setup:** 12 unit-time tasks. Tasks 1–8 must all finish **before a synchronization point**; tasks 9–12 can only run **after** it.\n\n**Mapping (a):**\n| | before sync | after sync |\n|---|---|---|\n| P1 | 1, 5 | 9 |\n| P2 | 2, 6 | 10 |\n| P3 | 3, 7 | 11 |\n| P4 | 4, 8 | 12 |\nSync at t = 2, **finish at t = 3**. No idling.\n\n**Mapping (b):**\n| | before sync | after sync |\n|---|---|---|\n| P1 | 1, 2, 3 | – |\n| P2 | 4, 5, 6 | – |\n| P3 | 7, 8 | 9 |\n| P4 | – | 10, 11, 12 |\nSync at t = 3, **finish at t = 6**.\n\nIn (b) **every process has exactly 3 tasks**, so the **load is perfectly balanced**, yet it takes **twice as long**: P4 idles until t = 3, P1 and P2 idle after it.\n\n**Lesson:** a mapping must **simultaneously minimize idling and balance load**. **Merely balancing the total load does not minimize idling**, because the **dependencies** (here the synchronization) decide *when* the work can be done. The load must be balanced **in every phase**.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 47,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-044",
+      "front": "Static vs dynamic mapping: what is the difference, and when is each used?",
+      "back": "**Static mapping:** tasks are **mapped to processes a priori**, before execution.\n- Requires a **good estimate of the size of each task** (and ideally the interactions).\n- Even then, finding an **optimal** mapping **may be NP-complete** (it is like bin packing / graph partitioning), so heuristics are used.\n- Low runtime overhead. Typical for **data decomposition** with **regular** data: array distributions (block, cyclic, block-cyclic), graph partitioning.\n\n**Dynamic mapping:** tasks are **mapped to processes at runtime**.\n- Needed when **tasks are generated at runtime** (e.g. search), or their **sizes are not known** in advance (non-uniform, data-dependent).\n- Gives better load balance in those cases, but costs runtime overhead (work requests, moving data).\n\n**Other factors** in the choice: the **size of the data associated with a task** (if large, moving a task at runtime is expensive → prefer static) and the **nature of the underlying domain** (shared memory makes moving tasks cheap; distributed memory makes it costly).\n\n*Example:* OpenMP `schedule(static)` vs `schedule(dynamic, chunk)` for a loop: static if all iterations cost the same, dynamic if they vary (e.g. computing a Mandelbrot image row by row).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 48
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-045",
+      "front": "Static mapping by array distribution: describe block, cyclic, block-cyclic and randomized block distributions. When is each a good choice?",
+      "back": "**Suitable for algorithms that use data decomposition** where the underlying **input/output/intermediate data are arrays**. (The slide only lists the names; the explanation follows Grama et al. and F2.)\n\n*Example:* 16 rows distributed over 4 processes P0–P3.\n\n| Distribution | Rows of P0 | Idea |\n|---|---|---|\n| **Block** | 0, 1, 2, 3 | **contiguous chunks** of n/p elements |\n| **Cyclic** | 0, 4, 8, 12 | element i → process **i mod p** (round-robin) |\n| **Block-cyclic** (block size 2) | 0, 1, 8, 9 | blocks of size b dealt out round-robin |\n| **Randomized block** | e.g. 5, 10, 2, 15 | blocks assigned through a random permutation |\n\n**When:**\n- **Block:** uniform work per element, interactions with **neighbours** (good locality, few boundaries). E.g. dense mat-vec, stencils.\n- **Cyclic:** work that **varies systematically over the index range**, e.g. **Gaussian elimination**, where the active part shrinks: with a block distribution the first processes run out of work early; cyclic keeps everyone busy. Downside: poor locality.\n- **Block-cyclic:** compromise: load balance of cyclic plus locality/cache use of blocks (used by ScaLAPACK).\n- **Randomized block:** when the work pattern is **irregular** (e.g. sparse matrices with clustered non-zeros), randomness spreads heavy regions evenly.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 49
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 9
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-046",
+      "front": "Graph partitioning based data decomposition: what is the goal, and why is random partitioning bad?",
+      "back": "**When:** for **sparse matrices** (and irregular meshes), **block decompositions are more complex**: equal numbers of rows do not mean equal work, and neighbours in index space are not neighbours in the graph.\n\n**Example: sparse matrix times vector.** The **graph of the matrix** (node per row/mesh point, edge for each non-zero) is a useful indicator of\n- the **work**: the **number of nodes** (and their non-zeros) in a partition, and\n- the **communication**: the **degree of each node**; every edge between two partitions means data exchange.\n\n**Goal:** **partition the graph so that each process gets an equal number of nodes, while minimizing the edge count of the partition** (the **edge-cut**). This is the classic **graph partitioning** problem; it is NP-hard, solved with heuristics (e.g. multilevel tools like METIS, beyond the slide).\n\n**Slide figure** (a mesh of Lake Superior, colours = processes):\n- **Random partitioning:** each process gets the same number of nodes (**balanced**), but nearly **every edge crosses partitions** → enormous communication.\n- **Partitioning for minimum edge-cut:** each process gets a **contiguous region**; only edges on region **boundaries** are cut → load balanced *and* little communication.\n\nThis is the surface-to-volume principle again.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 50,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-047",
+      "front": "Dynamic mapping: what is centralized dynamic mapping, and what is chunk scheduling?",
+      "back": "**Dynamic mapping** is also called **dynamic load balancing**, since **load balancing is the primary motivation** for it. Schemes can be **centralized or distributed**.\n\n**Centralized dynamic mapping:**\n- Processes are designated as **coordinators or workers**, e.g. **task pools, master/slave, client/server** models.\n- **When a process runs out of work, it requests more work from the coordinator.**\n- **Problem:** when the number of processes increases, the **coordinator may become the bottleneck** (all requests go through it).\n\n**Chunk scheduling:** to alleviate the bottleneck, a process **picks up a number of tasks (a chunk) at one time**. Fewer requests → less load on the coordinator.\n- But **large chunk sizes may lead to significant load imbalance**: near the end, one process may still be working on a big chunk while others are idle.\n- So **schemes that gradually decrease the chunk size** as the computation progresses are used (e.g. **guided self-scheduling**: chunk = remaining tasks / p, beyond the slide).\n\n*Example:* 1000 tasks, 4 workers. Chunk 1: 1000 requests. Chunk 100: 10 requests, but up to 100 tasks of imbalance at the end. Guided: chunks 250, 188, 141, … shrinking to 1, combining few requests with a balanced finish (like OpenMP `schedule(guided)`).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 51
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 52
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-048",
+      "front": "Distributed dynamic mapping: how does it work, and what are the four critical questions?",
+      "back": "**Distributed dynamic mapping:**\n- **Each process can send or receive work from other processes** (no central coordinator).\n- This **alleviates the bottleneck** of centralized schemes; it scales to many processes.\n\n**Four critical questions:**\n1. **How are sending and receiving processes paired together?** (e.g. random partner, round-robin, neighbours in a ring/grid)\n2. **Who initiates the work transfer?** (**receiver-initiated**: an idle process asks for work, **work stealing**; or **sender-initiated**: an overloaded process pushes work away)\n3. **How much work is transferred?** (e.g. half of the donor's remaining work, or one task)\n4. **When is a transfer triggered?** (e.g. when a process becomes idle, or when its queue drops below a threshold)\n\n**Answers are generally application specific.**\n\n(The slide says \"*sensing* and receiving processes\"; it means **sending**.)\n\n*Example:* in a parallel 15-puzzle search, an idle process picks a random other process and **steals half of its unexplored nodes** (receiver-initiated, random pairing, half the work, triggered when idle). Work stealing is also how Cilk, TBB and Java's ForkJoinPool balance load.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 53
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-049",
+      "front": "Which methods are there for minimizing interaction overheads?",
+      "back": "**From slides 54–55:**\n1. **Maximize data locality:** where possible, **reuse intermediate data**; restructure the computation so data is **reused in smaller time windows** (e.g. cache blocking/tiling).\n2. **Minimize the volume of data exchange:** there is a **cost per word communicated**, so communicate as little data as possible (e.g. 2D block partitioning sends less than 1D for some problems; send only boundaries).\n3. **Minimize the frequency of interactions:** there is a **startup cost per interaction** (latency), so **merge multiple interactions into one** where possible (send one big message instead of many small ones).\n4. **Minimize contention and hot-spots:** use **decentralized techniques**, **replicate data** where necessary (avoid everyone accessing the same lock/counter/memory bank).\n5. **Overlap computations with interactions:** use **non-blocking communication, multithreading and prefetching** to **hide latencies**.\n6. **Replicate data or computations** (compute locally instead of receiving; trades memory or work for communication).\n7. **Use group (collective) communications instead of point-to-point** primitives (e.g. MPI_Bcast, MPI_Reduce are implemented efficiently as trees).\n8. **Overlap interactions with other interactions** (e.g. communicate with several partners at once).\n\n**Cost model behind 2 and 3:** message time ≈ t_s + m·t_w (startup + per-word cost).",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 54
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 55
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-050",
+      "front": "Exercise: Message time is t_s + m·t_w with t_s = 50 µs and t_w = 0.01 µs/word. A process sends 100 messages of 100 words each to the same neighbour. How long does it take, and how much do you gain by merging them? Which overhead-reduction principle is this?",
+      "back": "**Separate messages:** each costs 50 + 100 × 0.01 = 50 + 1 = **51 µs**.\n100 messages → **5100 µs**.\n\n**One merged message** of 100 × 100 = 10 000 words:\n50 + 10 000 × 0.01 = 50 + 100 = **150 µs**.\n\n**Gain:** 5100 / 150 = **34× faster**. Almost all the original time was **startup latency** (100 × 50 = 5000 µs); the actual data transfer is only 100 µs either way.\n\n**Principle:** **minimize the frequency of interactions**: each interaction has a startup cost, so **merge multiple interactions into one** where possible.\n\n**Related principles:**\n- **Minimize volume:** if only half the data were really needed, sending 5000 words would save another 50 µs; here volume matters less than frequency.\n- **Overlap computation with communication:** with a non-blocking send (MPI_Isend) the remaining 150 µs could be hidden behind computation.\n\n*In general:* small messages are **latency bound**, large messages **bandwidth bound**. The break-even size here is t_s / t_w = 5000 words.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 54
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 55
+        }
+      ]
+    },
+    {
+      "id": "mpp-f5-051",
+      "front": "Summary: walk through the full design process for a parallel algorithm (decomposition → mapping → overhead reduction), using sparse matrix-vector multiplication as the example.",
+      "back": "**1. Decomposition:** data decomposition (output): **one task per row** i computing y[i] = Σ A[i,j]·b[j]. Tasks are independent (no dependency edges). Granularity can be made coarser by grouping rows.\n\n**2. Task characteristics:**\n- **Static** tasks (known in advance), **non-uniform** sizes (number of non-zeros per row), sizes **known** before execution.\n- **Interactions:** task i needs b[j] for every non-zero A[i,j] → **static, irregular, data-instance dependent, read-only** interaction graph.\n\n**3. Mapping:**\n- **Static** mapping is possible (everything known upfront).\n- Use **graph partitioning**: give each process groups of rows with an **equal number of non-zeros**, and **minimize the edge-cut** so few b elements must be exchanged. (Random or naive block mapping: balanced rows but much communication or imbalance.)\n\n**4. Minimizing interaction overheads:**\n- **Exchange only the needed b elements** (minimize volume) in **one message per neighbour** (minimize frequency).\n- **Overlap:** start non-blocking receives of remote b elements, compute the local part of y meanwhile, then the rest.\n- If y = A·b is repeated (iterative solvers), the **partitioning cost is paid once** and reused every iteration.",
+      "sources": [
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 7
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 18
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 45
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 50
+        },
+        {
+          "doc": "MPP-F5-DESIGN",
+          "page": 54
+        }
+      ]
+    }
+  ]
+}

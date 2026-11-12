@@ -1,0 +1,549 @@
+{
+  "id": "mpp-f4",
+  "course": "mpp",
+  "name": "F4 · Performance Analysis of Parallel Programs",
+  "description": "CPU time, MIPS/MFLOPS, overheads, speedup, superlinearity, cost, efficiency, Amdahl, Gustafson, scalability, PRAM/BSP/LogP, benchmarks (SPEC, TPC), 12 ways to fool the masses",
+  "group": "Lectures",
+  "order": 4,
+  "cards": [
+    {
+      "id": "mpp-f4-001",
+      "front": "Why can't a parallel algorithm be analyzed by its asymptotic runtime alone, the way a sequential algorithm can? What is a *parallel system*?",
+      "back": "A **sequential algorithm** is evaluated by its **runtime**, usually the **asymptotic runtime as a function of the input size** (e.g. Θ(n log n)). That asymptotic runtime is **identical on any serial platform**: a faster CPU only changes the constant.\n\nThe **parallel runtime** depends on more things:\n- the **input size** n,\n- the **number of processors** p, and\n- the **communication parameters of the machine** (latency, bandwidth, topology, memory system).\n\nSo a parallel algorithm **must be analyzed in the context of the underlying platform**. The slide sums it up as:\n\n> **A parallel system is the combination of a parallel algorithm *and* an underlying platform.**\n\n*Example:* the same parallel sum of n numbers can take Θ(log n) steps on a machine with cheap communication, but if each message costs 1000× an addition, the communication term dominates and the same algorithm may be slower than the sequential loop. Performance metrics (speedup, efficiency, cost, scalability) are therefore always properties of an algorithm **on a given machine with a given p**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 3
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-002",
+      "front": "Which 'intuitive' performance measures are there for parallel programs, and what is wrong with each of them?",
+      "back": "1. **Raw MIPS or FLOP count.** Easy to report, but *what good are FLOP counts when they don't solve a problem?* A program can do many useless (redundant) operations and get a high rate while solving the problem slowly.\n2. **Wall clock time:** the time **from the start of the first processor to the stop of the last processor** in a parallel ensemble. It is the honest end-to-end time, but on its own it says nothing about **how it scales** when p changes, or when the program is **ported to another machine**.\n3. **\"How much faster is the parallel version?\"** This raises follow-up questions:\n   - **What is the baseline serial version** we compare with?\n   - **Can a suboptimal serial program make the parallel program look better?** (Yes, which is why speedup is defined against the **best** sequential program.)\n\n*Example:* parallel bubble sort runs in 40 s and serial bubble sort in 150 s, a \"speedup\" of 3.75. But serial quicksort takes 30 s, so the real speedup is 0.75 (the parallel program is slower).\n\nThese problems motivate the formal metrics: **speedup, efficiency, cost and overhead**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 4
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 17
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-003",
+      "front": "What parts is the response time of a program A made of? Which part does the performance analysis focus on?",
+      "back": "The **response time** (wall-clock time) of program A is split into:\n\n1. **User CPU time:** the time the CPU spends **executing A itself** (its own instructions).\n2. **System CPU time:** the time the CPU spends executing **operating-system routines issued by A** (system calls: file I/O, memory allocation, creating threads, etc.).\n3. **Waiting time:** time A spends **waiting for I/O operations** to complete, and waiting while **other programs run because of time sharing**.\n\nThe lecture **concentrates on the user CPU time**, since it is the part the program and its algorithm control directly; the other parts depend heavily on the OS and the system load.\n\n*Example with the Linux `time` command:*\n```\n$ time ./prog\nreal   0m5.20s    <- response time (wall clock)\nuser   0m3.90s    <- user CPU time\nsys    0m0.40s    <- system CPU time\n```\nHere about 0.9 s went to waiting (I/O, other processes). *Note:* for a multithreaded program, `user` can be **larger** than `real`, because it adds up the CPU time of all cores.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 5
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-004",
+      "front": "Give the general formula for (user) CPU execution time and explain each term. How can each term be reduced?",
+      "back": "**T_U_CPU = n_instr × CPI × T_cycle**\n\n| Term | Meaning | Reduced by |\n|---|---|---|\n| **n_instr** | number of **executed** instructions (dynamic count, not lines of code) | better algorithm, compiler optimization, richer instruction set (e.g. SIMD) |\n| **CPI** | **average clock cycles per instruction** | pipelining, superscalar issue, fewer cache misses and branch mispredictions |\n| **T_cycle** | **clock cycle time** = 1 / clock frequency | higher clock rate (better technology) |\n\n*Worked example:* a program executes 2·10⁹ instructions with CPI = 1.5 on a 3 GHz CPU (T_cycle = 1/3·10⁻⁹ s ≈ 0.333 ns):\n\nT = 2·10⁹ × 1.5 × 0.333·10⁻⁹ s = **1.0 s**\n\nThe terms are **not independent**: a compiler that cuts n_instr by using complex instructions may raise the CPI, and a deeper pipeline that allows a shorter T_cycle often raises the CPI through stalls. So improving one term alone does not guarantee a faster program; only the product counts.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 6
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-005",
+      "front": "Exercise: Program A runs 4·10⁹ instructions, CPI = 2.0, clock 2 GHz. A new compiler cuts the instruction count by 25% but raises the CPI to 2.4. Which version is faster, and by how much?",
+      "back": "Use **T = n_instr × CPI × T_cycle**, with T_cycle = 1 / 2 GHz = **0.5 ns**.\n\n**Old compiler:**\nT_old = 4·10⁹ × 2.0 × 0.5·10⁻⁹ s = **4.0 s**\n\n**New compiler:**\nn_instr = 0.75 × 4·10⁹ = 3·10⁹\nT_new = 3·10⁹ × 2.4 × 0.5·10⁻⁹ s = **3.6 s**\n\n**Result:** the new version is faster: 4.0 / 3.6 ≈ **1.11×** (about 10% less time).\n\n**Lessons:**\n- Fewer instructions are not automatically better: the CPI went up by 20%, eating most of the 25% gain. Only the **product** n_instr × CPI matters (3·10⁹ × 2.4 = 7.2·10⁹ cycles vs 8·10⁹ cycles).\n- **MIPS would mislead here:** MIPS_old = 4·10⁹ / (4.0 · 10⁶) = 1000, MIPS_new = 3·10⁹ / (3.6 · 10⁶) ≈ 833. The **faster** program gets the **lower** MIPS rating, because it does the same job with fewer instructions.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 6
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 7
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-006",
+      "front": "Define the MIPS rate of a program. Why is MIPS a questionable performance measure?",
+      "back": "**MIPS** (Million Instructions Per Second) for a program A:\n\n**MIPS(A) = n_instr(A) / (T_U_CPU(A) · 10⁶)**\n\n- n_instr(A): number of (executed) instructions of A\n- T_U_CPU(A): user CPU time of A\n\nSince T_U_CPU = n_instr × CPI × T_cycle, this simplifies to **MIPS = clock frequency / (CPI · 10⁶)**. It is often used in practice because it is easy to compute.\n\n**Problems** (standard criticism, partly beyond the slide):\n- **Depends on the instruction set.** One complex CISC instruction may do the work of several RISC instructions, so MIPS values of different architectures **cannot be compared**.\n- **Can vary inversely with performance.** A better compiler that removes instructions can make the program faster *and* lower its MIPS (see the compiler exercise).\n- **Program dependent:** the same machine has different MIPS for different programs (different CPI mixes).\n- Counts **all** instructions, including useless ones, so it does not measure progress on the problem.\n\n*Example:* a 2 GHz CPU with CPI = 0.8 gives 2000 / 0.8 = **2500 MIPS**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 7
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-007",
+      "front": "Define the MFLOPS rate. Why is it a fairer measure than MIPS for comparing program versions?",
+      "back": "**MFLOPS** (Million Floating-point Operations Per Second) is used for programs with **scientific computations**:\n\n**MFLOPS(A) = n_flp_op(A) / (T_U_CPU(A) · 10⁶)**   [1/s]\n\n- n_flp_op(A): number of **floating-point operations** executed by A\n- T_U_CPU(A): user CPU time of A\n\n**Why fairer:** it counts the **effective number of operations** (additions, multiplications of the actual computation), not the machine instructions used to implement them. So the MFLOPS rate gives a **fair comparison of different program versions performing the same operations**, independent of instruction set and compiler tricks.\n\n*Example:* a dense n×n matrix multiplication needs 2n³ flops. For n = 1000 that is 2·10⁹ flops. If it runs in 0.5 s: MFLOPS = 2·10⁹ / (0.5·10⁶) = **4000 MFLOPS = 4 GFLOPS**.\n\n**Limitations** (beyond the slide): not all flops cost the same (division and sqrt are much slower than add), it says nothing about integer programs, and you should count the flops of the **best sequential algorithm**, not of a wasteful parallel version (that trick is one of the \"12 ways to fool the masses\").",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 8
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 39
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-008",
+      "front": "Which three kinds of benchmark programs are distinguished? Give an example of each.",
+      "back": "1. **Synthetic benchmarks:** artificial programs written to imitate a typical instruction mix, without doing useful work. *Examples:* **Dhrystone** (integer), **Whetstone** (floating point). Easy to run, but easy for compilers to over-optimize and not very representative.\n2. **Kernel benchmarks:** **small but relevant parts of real applications**, e.g. the inner loops where most time is spent. *Examples:* **Livermore loops** (24 loop kernels), **Linpack** (linear algebra), NAS parallel kernels.\n3. **Real application benchmarks:** **several entire programs** that reflect the **workload of a standard user**. Most representative, but larger and harder to port. *Example:* **SPEC CPU2017**.\n\n**SPEC** suites are the most popular. SPEC CPU2017 has 43 benchmarks in total, among them:\n- **SPECrate2017 / SPECspeed2017 Integer:** 10 integer programs (perlbench, gcc, x264, deepsjeng, xz, …)\n- **SPECrate2017 / SPECspeed2017 Floating Point:** 14 floating-point programs (physics, ray tracing, molecular dynamics, weather/atmosphere/ocean modelling, …)\n\n*Slide inconsistency:* slide 9 expands SPEC as \"System Performance Evaluation **Cooperation**\"; the correct name (slide 33) is **Standard Performance Evaluation Corporation**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 9
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 33
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-009",
+      "front": "If I use two processors, shouldn't my program run twice as fast? Explain using the example execution profile.",
+      "back": "**No.** A number of **overhead factors** degrade performance: **wasted (excess) computation, communication, idling and contention**.\n\nThe slide's execution profile shows 8 processors P0–P7 over time, each bar split into three kinds of segments:\n- **dark: essential/excess computation** (useful work, plus extra work the serial program would not do),\n- **grey: interprocessor communication**,\n- **white: idling** (waiting for others, mostly near the end and around communication).\n\nThe program only finishes when the **last** processor finishes, so every grey and white piece, and any extra dark work, adds to the parallel runtime without adding useful progress. In the profile, several processors sit idle at the end while one is still computing (**load imbalance**).\n\n*Numbers:* if a program takes 100 s serially and is split over 2 processors, each might do 50 s of work + 5 s of communication + 3 s of waiting = 58 s, giving a speedup of 100/58 ≈ **1.72**, not 2.\n\nReducing these overheads (balance the load, communicate less, avoid redundant work) is the main goal of parallel algorithm design.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 10,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-010",
+      "front": "Name and explain the main sources of overhead in parallel programs.",
+      "back": "1. **Inter-process interactions (communication):** processors working on any non-trivial parallel problem **need to talk to each other** (exchange data, send results). On distributed memory this is message passing; on shared memory it is accesses to shared data, cache-coherence traffic and synchronization. Serial programs have none of this.\n2. **Idling:** processes may sit idle because of\n   - **load imbalance** (some got more work than others),\n   - **synchronization** (waiting at a barrier or for a lock, or for data from another process),\n   - **serial components** (parts only one process can do while the others wait).\n3. **Excess computation:** computation **not performed by the serial version**. Reasons:\n   - the best serial algorithm is **hard to parallelize**, so a parallel-friendly but less efficient algorithm is used (e.g. odd-even sort instead of quicksort);\n   - some computations are **repeated on several processors to avoid communication** (e.g. every process computes the same index table instead of one computing and broadcasting it).\n\nThe profile slide also mentions **contention** (processes competing for the same memory, bus, or lock).\n\nAll of these show up in the **total overhead T_o = p·T_P − T_S**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 11
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 10
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-011",
+      "front": "Define the serial runtime T_S and the parallel runtime T_p(n). What does T_p(n) consist of on distributed vs shared memory machines?",
+      "back": "- **Serial runtime T_S:** the time elapsed **between the beginning and the end of execution on a sequential computer**.\n- **Parallel runtime T_p(n)** of a parallel program P with input size n on p processors: the time **between the start of program P and the termination of the computations of P on *all* processors** (i.e. until the last one finishes).\n\nFor **physically distributed memory**, T_p(n) consists of:\n1. time for **local computations**,\n2. time for **data exchange with communication operations** (messages),\n3. **waiting time** of processors, e.g. because of **load imbalance**,\n4. time for **synchronization** of all executing processors or a subset of them.\n\nFor **shared memory**, the time for data exchange is **replaced by the time for accessing global (shared) data**: cache misses to shared lines, coherence traffic, remote memory accesses on NUMA.\n\n*Example:* a 4-process MPI program where process 0 computes for 8 s, sends results (1 s) and waits 0.5 s at a barrier, while process 3 computes for 9.5 s: T_4 = 9.5 s plus its own communication. T_p is set by the **slowest** process.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 12
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-012",
+      "front": "Define the total parallel overhead T_o. Compute it for an example.",
+      "back": "- **T_all** = total time **collectively spent by all processing elements**: **T_all = p · T_P**\n- **T_S** = serial time (the useful work).\n- **T_all − T_S** = the time all processors together spend on **non-useful work**. This is the **total overhead**.\n\n**Overhead function: T_o = p · T_P − T_S**\n\nIt includes communication, idling and excess computation from all processors.\n\n*Worked example:* T_S = 100 s. On p = 8 processors, T_P = 16 s.\n- T_all = 8 × 16 = 128 s\n- **T_o = 128 − 100 = 28 s** of overhead summed over all processors\n- Speedup = 100/16 = 6.25, efficiency = 6.25/8 = 0.78\n\n**Relation to efficiency:** E = T_S / (p·T_P) = T_S / (T_S + T_o) = **1 / (1 + T_o/T_S)**. Check: 1 / (1 + 28/100) = 0.78. ✓\n\nSo efficiency stays high only while the overhead **grows slower than the useful work**. This is the basis of scalability and isoefficiency analysis.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 13
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-013",
+      "front": "Define the speedup S_p(n). What is T*(n), and what are the typical bounds on speedup?",
+      "back": "**S_p(n) = T*(n) / T_p(n)**   = sequential time / parallel time\n\n- **T_p(n):** parallel runtime of program P on p processors, input size n.\n- **T*(n):** runtime of an **optimal (best) sequential implementation** for solving the problem, *not* the parallel program run on one processor.\n\nThe speedup measures the **relative speed increase compared to the best sequential implementation**.\n\n**Bounds:**\n- Typically at most **linear speedup** is reachable: **S_p(n) ≤ p** (theoretical upper bound).\n- In practice, **superlinear speedup** (S_p(n) > p) can occur, e.g. **because of cache effects**: the data per processor fits in cache.\n- The lower end is 0 (a parallel program that never terminates).\n\n*Example:* the best serial program takes 60 s; on p = 8 the parallel one takes 10 s → S = 6 (sublinear). If it took 6 s → S = 10 > 8: superlinear.\n\n*Note:* comparing with the parallel program on 1 processor gives the **relative speedup**, which usually looks better because the parallel version carries extra overhead even on one processor.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 14
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-014",
+      "front": "Speedup example: adding n numbers with n processing elements. Describe the algorithm and derive the speedup.",
+      "back": "**Algorithm** (n a power of two, one number per PE): reduction in a binary tree.\n- Step 1: PE 1 sends its number to PE 0, PE 3 to PE 2, … and the receivers add. Now n/2 partial sums.\n- Step 2: partial sums at distance 2 are combined (PE 2 → PE 0, PE 6 → PE 4, …).\n- Step k: distance 2^(k−1). After **log n steps** PE 0 holds the total (Σ₀¹⁵ after 4 steps for n = 16, as in the figure).\n\n**Parallel time:** each step costs one addition t_c plus one word of communication t_s + t_w (constant), so\n**T_P = Θ(log n)**\n\n**Serial time:** n − 1 additions, **T_S = Θ(n)**\n\n**Speedup: S = Θ(n / log n)**\n\n*Numbers:* n = 1024 → serial ≈ 1023 additions, parallel = 10 steps. S ≈ 1024/10 ≈ 100, but we used **1024 processors**, so efficiency E = Θ(1/log n) ≈ 0.1.\n\nThat is why this algorithm is **not cost-optimal**: cost = p·T_P = Θ(n log n) > Θ(n). Using fewer processors (p ≪ n, each first summing n/p numbers locally) fixes this.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 15,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-015",
+      "front": "Why must speedup always use the best sequential program as baseline? Explain with the bubble sort example.",
+      "back": "For a given problem there may be **many serial algorithms**, with **different asymptotic runtimes**, and they may be **parallelizable to different degrees**. For computing speedup we **always use the best sequential program as baseline**, otherwise speedup can be inflated by comparing with a bad serial program.\n\n**Bubble sort example:**\n- Serial **bubble sort**: 150 s.\n- Parallel **odd-even transposition sort** (an efficient parallelization of bubble sort): 40 s.\n- Apparent speedup: 150 / 40 = **3.75**.\n\nBut is this a fair assessment? Serial **quicksort** takes only **30 s**. The real speedup is\n**30 / 40 = 0.75**, i.e. the parallel program is **slower** than the best serial one. This is the more realistic assessment.\n\n**Lesson:** a parallel version of a poor algorithm can show impressive \"speedup\" and still be useless. Compare against the best known serial solution (T*(n)), and if that is unknown, say clearly what you compare with. Comparing against a weak baseline is one of the classic \"**12 ways to fool the masses**\" (#6 and #7: compare against unoptimized or old code on an obsolete system).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 16
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 17
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-016",
+      "front": "What are the bounds on speedup? Why is a speedup greater than p 'impossible' in theory, and why does it happen anyway?",
+      "back": "**Lower bound:** speedup can be as low as **0** (the parallel program never terminates).\n\n**Upper bound in theory: p.** We can only expect a **p-fold speedup if we use p times as many resources**.\n\n**Argument:** a speedup > p is only possible if **each processing element spends less than T_S / p** on the problem. But then a **single processor could time-slice** (simulate) the p processors one after the other and finish in less than p · (T_S/p) = T_S. That would be a **faster serial program**, which **contradicts the assumption** that T_S is the fastest serial program.\n\n**Why superlinear speedup happens anyway** (the argument's assumptions break):\n1. **Resources grow too:** p processors bring p times the **cache and memory bandwidth**. A single processor simulating them would not have that cache, so the simulation would be slower.\n2. **The parallel version does less work:** e.g. in search, parallel exploration may hit the solution early (exploratory decomposition).\n\n*Example:* T_S = 100 s, p = 4. S > 4 requires T_4 < 25 s, i.e. each processor uses less than 25 s.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 18
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-017",
+      "front": "Superlinear speedup reason 1: the parallel version does less work. Explain the tree search example.",
+      "back": "**Problem:** search an **unstructured tree** for a node with a given label 'S', using **depth-first traversal**.\n\n- **Serial:** DFS goes through the left subtree first, then the right. In the slide's tree the solution is in the **right subtree**, so the serial formulation **expands the entire tree** (all nodes of the left subtree, then into the right) before finding it.\n- **Parallel with 2 processors:** processor 0 searches the **left subtree** and processor 1 the **right subtree** at the same time. Processor 1 reaches the solution after **only a few nodes** (the shaded nodes), and both stop.\n\nThe serial algorithm does **more work** than the parallel one, so the speedup can exceed 2.\n\n*Numbers:* say the left subtree has 9 nodes and the solution is the 3rd node visited in the right subtree. Serial: 1 + 9 + 3 = 13 node expansions. Parallel: each processor expands about 3 nodes → time ≈ 3 or 4 units. Speedup ≈ 13/4 > **3 with only 2 processors**.\n\nThis is **not a contradiction** of the bound: a serial program that alternates between both subtrees (simulating the two processors) would also find it quickly. It is an **anomaly** of exploratory search; the opposite (sublinear, more parallel work) also happens.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 19,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-018",
+      "front": "Superlinear speedup reason 2: resource-based (cache) superlinearity. Work through the slide's numeric example.",
+      "back": "With more processors, the **aggregate cache and memory bandwidth** grows, giving **better cache-hit ratios**.\n\n**Given:** cache access 2 ns, local DRAM 100 ns, remote memory 400 ns.\n\n**1 processor** (64 KB cache, 80% hit ratio):\nt_avg = 0.8 × 2 + 0.2 × 100 = 1.6 + 20 = **21.6 ns**\n\n**2 processors:** problem size per processor is halved, so the hit ratio goes up to **90%**. Of the remaining 10%: **8% local** memory, **2% remote**:\nt_avg = 0.9 × 2 + 0.08 × 100 + 0.02 × 400 = 1.8 + 8 + 8 = **17.8 ns**\n\n**Speedup:** each processor does **half the work (W/2)** at a **lower average access time**:\nS = (W × 21.6) / ((W/2) × 17.8) = 2 × 21.6 / 17.8 = **2.43** > 2\n\n(Assuming the runtime is dominated by memory accesses.) The two effects: **less work per processor** and **lower average memory access time (21.6 → 17.8 ns)**.\n\nEven though remote accesses are 4× slower than local ones, the improved hit ratio wins.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 20,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-019",
+      "front": "Define the cost C_p(n) of a parallel program. When is a program cost-optimal, and why is that hard to check?",
+      "back": "**Cost C_p(n) = T_p(n) · p**\n\nIt is the **total time all participating processors need** for executing P, a **measure of all the computations performed** (including the time spent on overhead). It is also called **work** or **processor-time product**.\n\n**Cost optimal:** a parallel program is cost optimal if **C_p(n) = T*(n)**, where T*(n) is the runtime of the **fastest sequential program** (in asymptotic analysis: C_p(n) = Θ(T*(n))).\n→ A cost-optimal program **does as many computations as the fastest sequential program**; it wastes nothing overall, so its efficiency is Θ(1).\n\n**Difficulty:** the **fastest sequential program or method is possibly not known**, or can only be determined with high effort.\n\n*Example:* summing n numbers.\n- p = n PEs, T_P = Θ(log n) → C = Θ(n log n) vs T* = Θ(n): **not cost optimal**.\n- p = n / log n PEs, each sums log n numbers locally (Θ(log n)), then a tree reduction (Θ(log n)) → T_P = Θ(log n), **C = Θ(n): cost optimal**.\n\nCost and overhead are related: **C = T* + T_o**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 21
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-020",
+      "front": "Define the efficiency E_p(n) of a parallel program. What does E = 1 mean? Give an example.",
+      "back": "**E_p(n) = T*(n) / C_p(n) = S_p(n) / p = T*(n) / (p · T_p(n))**\n\n- C_p(n): parallel program cost\n- T_p(n): parallel runtime\n- T*(n): runtime of the best sequential implementation\n\n**Meaning:** efficiency measures the **portion of the runtime that is spent on computations that are also present in the sequential program**, i.e. the fraction of the processors' time doing useful work. The rest is overhead.\n\n**The ideal speedup S_p(n) = p is equivalent to E_p(n) = 1.** Normally 0 < E ≤ 1; superlinear speedup gives E > 1.\n\n*Worked example:* T* = 120 s.\n| p | T_p | S = T*/T_p | E = S/p |\n|---|---|---|---|\n| 2 | 64 s | 1.88 | 0.94 |\n| 4 | 34 s | 3.53 | 0.88 |\n| 8 | 19 s | 6.32 | 0.79 |\n| 16 | 11 s | 10.9 | 0.68 |\n\nEfficiency **drops as p grows** for a fixed problem size: the overhead grows while the useful work stays the same. A cost-optimal program has E = Θ(1).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 22
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-021",
+      "front": "Exercise: T* = 200 s. On p = 16 processors the program runs in T_p = 16 s. Compute speedup, efficiency, cost and total overhead. Is it cost optimal?",
+      "back": "**Speedup:** S = T* / T_p = 200 / 16 = **12.5**\n\n**Efficiency:** E = S / p = 12.5 / 16 = **0.78** (78% of the processors' time does useful work)\n\n**Cost:** C = p · T_p = 16 × 16 = **256 processor-seconds**\n\n**Total overhead:** T_o = p · T_p − T* = 256 − 200 = **56 s** (summed over all processors, about 3.5 s per processor)\n\n**Checks:** E = T*/C = 200/256 = 0.78 ✓, and E = 1 / (1 + T_o/T*) = 1 / 1.28 = 0.78 ✓\n\n**Cost optimal?** Strictly, C = 256 ≠ T* = 200, so not exactly. Cost optimality is really an **asymptotic** property: the question is whether C stays proportional to T* (E stays roughly constant) **as n and p grow**. With a single measurement you can only say the overhead is 28% of the useful work. If doubling p to 32 drops E to 0.5, the program does not scale cost-optimally for this n.\n\n*Rule of thumb:* E ≥ 0.7–0.8 is usually considered good in practice.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 21
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 22
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 13
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-022",
+      "front": "State Amdahl's law and derive it. What is the maximum speedup for f = 0.2?",
+      "back": "**Assumption:** a (constant) fraction **f** (0 ≤ f ≤ 1) of the program **must be computed sequentially**. The parallel runtime is then made of:\n- the runtime of the **sequential part: f · T*(n)**, and\n- the runtime of the **parallel part**, which is **at least (1 − f)/p · T*(n)** (perfect parallelization).\n\n**Attainable speedup:**\n\nS_p(n) = T*(n) / ( f·T*(n) + (1−f)/p · T*(n) ) = **1 / ( f + (1−f)/p ) ≤ 1/f**\n\n**Example:** f = 0.2 → S_p(n) ≤ 1/0.2 = **5, independent of the number of processors**.\n- p = 4: S = 1/(0.2 + 0.2) = 2.5\n- p = 16: S = 1/(0.2 + 0.05) = 4.0\n- p = 1000: S = 1/(0.2 + 0.0008) ≈ 4.98\n\n**Consequence:** the **sequential part has a big influence on the attainable speedup**. For **efficient utilization of a high number of processors**, the **sequential parts must be reduced**.\n\nAmdahl assumes a **fixed problem size**. Gustafson's law instead lets the problem grow with p.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 23
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-023",
+      "front": "Exercise (Amdahl): 5% of a program is sequential. (a) What speedup do you get on 10 and on 100 processors? (b) What is the efficiency? (c) What fraction may be serial if you want a speedup of 50 on 100 processors?",
+      "back": "Amdahl: **S = 1 / (f + (1−f)/p)**, with f = 0.05.\n\n**(a)**\n- p = 10: S = 1 / (0.05 + 0.95/10) = 1 / (0.05 + 0.095) = 1/0.145 ≈ **6.9**\n- p = 100: S = 1 / (0.05 + 0.0095) = 1/0.0595 ≈ **16.8**\n- Upper limit for p → ∞: 1/f = **20**\n\n**(b)** E = S/p: p = 10 → **0.69**; p = 100 → **0.17**. Going from 10 to 100 processors (10× the hardware) gives only 2.4× more speed.\n\n**(c)** Solve 1 / (f + (1−f)/100) = 50:\nf + (1 − f)/100 = 0.02\n100f + 1 − f = 2\n99f = 1 → **f ≈ 0.0101, about 1%**.\n\nSo halving the efficiency loss requires cutting the serial fraction from 5% to about 1%. **Lesson:** with many processors, even a tiny serial part (I/O, initialization, a critical section) dominates. Work on the serial part pays off more than adding processors.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 23
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-024",
+      "front": "Define scalability. What are the two common observations about how speedup behaves when p or n changes?",
+      "back": "**Scalability** of a parallel program on a parallel computer is a **measure of its ability to get a performance increase proportional to the number of processors p**.\n\n**Common observations:**\n1. For a **fixed problem size n** and an **increasing number of processors p**, a **saturation of the speedup** occurs. (The overhead grows with p while the useful work is fixed; Amdahl's law.)\n2. For a **fixed number of processors p** and an **increasing problem size n**, the **speedup increases**. (Useful work grows faster than the overhead.)\n\n**Concretization:** scalability means that the **efficiency of a parallel program stays constant when both the number of processors p and the problem size n are increased** (in a suitable relation). A **scalable** parallel system can keep E constant this way.\n\n*Example (from the \"adding numbers\" figure):* with n = 64 numbers, speedup flattens at about 5 already at p ≈ 16. With n = 512, speedup is still rising at p = 32 (about 19). To keep efficiency at, say, 0.8 when p doubles, n must grow; how fast it must grow is what the **isoefficiency function** describes.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 24
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 25,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-025",
+      "front": "Scalability of a parallel system: what are the characteristics of the overhead function T_o, and how does efficiency change with p and with problem size W? (Figures 5.8 and 5.9)",
+      "back": "We need to **predict the performance of a parallel algorithm as p increases**.\n\n**Characteristics of the T_o function:**\n- **Linear in the number of processors** (at least), because of **serial components**: while one processor does a serial part, the other p − 1 idle, so idle time grows ∝ p.\n- **Dependence on T_S (problem size) is usually sub-linear**: e.g. communication grows more slowly than computation (surface vs volume).\n\nSince **E = 1 / (1 + T_o/T_S)**:\n- **Efficiency drops as we increase p and keep the problem size fixed** (T_o grows, T_S constant). Figure 5.9(a): E falls with p.\n- **Efficiency increases as we increase the problem size and keep p fixed** (T_S grows faster than T_o). Figure 5.9(b): E rises with W and levels off. The caption notes this is **not common to all parallel systems**.\n\n**Figure 5.8:** speedup vs p for adding n numbers: n = 64 saturates near 5, n = 192, 320, 512 reach higher and higher speedups, all below the linear line.\n\nA system is **scalable** if E can be kept constant by increasing W along with p.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 25,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-026",
+      "front": "What is Gustafson's law (scaled speedup)? How does it differ from Amdahl's law?",
+      "back": "**Gustafson's idea: scaled speedup.** Instead of a fixed problem, **increase the problem size (input data set size) when increasing the number of processors**.\n- Much **higher speedups** are then possible, since the **serial part becomes relatively smaller**.\n- **Assumption:** the **serial part is constant, independent of the input size**; only the parallel part grows.\n\n**Formula** (standard form, not on the slide): let s be the fraction of the **parallel** run time spent in the serial part. Then the scaled speedup is\n\n**S_scaled = s + (1 − s) · p = p − s·(p − 1)**\n\n*Example:* s = 0.05, p = 100 → S = 0.05 + 0.95 × 100 = **95.05**. With Amdahl and f = 0.05 the limit was 20.\n\n| | Amdahl | Gustafson |\n|---|---|---|\n| problem size | **fixed** | **grows with p** |\n| question | how much faster is *this* job? | how much more work in the same time? |\n| limit | 1/f | grows ~linearly in p |\n\nBoth are right under their assumptions. Real scientific users often do scale up the problem (finer grid, more particles) when they get a bigger machine.\n\n**Another metric (slide):** **isoefficiency**, which defines **how the problem size must grow to keep a constant efficiency**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 26
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-027",
+      "front": "What is isoefficiency? Work out the isoefficiency for adding n numbers on p processors.",
+      "back": "**Isoefficiency** (slide): defines **how the problem size should be increased in order to keep a constant efficiency** as p grows. (Details below go beyond the slide; from Grama et al.)\n\nSince **E = 1 / (1 + T_o(W, p) / W)** (W = serial work T_S), keeping E constant requires\n**W = K · T_o(W, p)**, with K = E/(1 − E).\nSolving this for W as a function of p gives the **isoefficiency function**.\n\n**Example: adding n numbers on p processors.** Each processor first adds n/p numbers locally, then a tree reduction takes log p steps:\n- T_P ≈ n/p + 2 log p\n- T_o = p·T_P − n ≈ **2 p log p**\n- Constant E requires **n = K · 2 p log p → isoefficiency Θ(p log p)**.\n\n*Check:* p = 4, n = 64: T_P = 16 + 4 = 20, S = 3.2, E = 0.8.\nDouble to p = 8: need n ≈ 64 × (8·3)/(4·2) = 192 for the same E: T_P = 24 + 6 = 30, S = 6.4, E = **0.8** ✓.\n\n**Interpretation:** a **small** isoefficiency function (e.g. Θ(p log p)) means a **highly scalable** system; a large one (e.g. Θ(p³)) means the problem must grow very fast to use more processors efficiently. A system whose efficiency cannot be kept constant at all is **unscalable**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 26
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 25
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-028",
+      "front": "What is the PRAM model? Describe its assumptions and how a computation step works.",
+      "back": "**PRAM = Parallel Random Access Machine.** A **computer model used to analyze parallel algorithms**: an \"**ideal**\" **shared-memory machine** (the parallel counterpart of the sequential RAM model).\n\n**Assumptions:**\n- A **bounded set of identical processors** {P₁, …, Pₙ}.\n- Controlled by a **global clock**: all processors work in lock-step.\n- All can **access a common memory (read/write)**, and **any location in unit time**: no caches, no contention, no communication cost.\n- **All processors execute the same program synchronously.**\n\n**Each execution step** has three phases:\n1. **Read** data (from shared memory),\n2. **Perform a local computation**,\n3. **Write** a result.\n\n**Use:** because communication is free, PRAM exposes the **inherent parallelism** of a problem, e.g. \"sum of n numbers needs Θ(log n) steps with n/2 processors\". It is **unrealistic** (real memory access time depends on distance, caches and contention), so a good PRAM algorithm may still be slow on a real machine. More realistic models: **BSP** and **LogP**.\n\nConcurrent access to the same cell needs rules, giving the **EREW / CREW / ERCW / CRCW** variants.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 27
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-029",
+      "front": "PRAM variants: what do EREW, CREW, ERCW and CRCW mean? Which resolution schemes exist for concurrent writes?",
+      "back": "Multiple processors may access the **same memory location** in the same step. PRAM variants differ in **read and write conflict resolution**:\n\n| Variant | Reads | Writes |\n|---|---|---|\n| **EREW** | Exclusive | Exclusive (weakest model) |\n| **CREW** | **Concurrent** | Exclusive (most common in practice) |\n| **ERCW** | Exclusive | Concurrent (rarely used) |\n| **CRCW** | **Concurrent** | **Concurrent** (strongest model) |\n\n\"Exclusive\" means at most one processor may access a cell in a step; an algorithm for that model must guarantee it.\n\n**Resolution schemes for concurrent writes:**\n- **Common:** a write only succeeds if **all write the same value** (otherwise illegal).\n- **Arbitrary:** a **random (arbitrary) processor/value is chosen**.\n- **Combining:** the values are **combined, e.g. summed, and the sum is written** (could also be max, AND, …).\n- **Priority:** the **processor with the highest priority** (e.g. lowest index) writes.\n\n**Power ordering:** EREW ≤ CREW ≤ CRCW: an algorithm for a weaker model also runs on a stronger one. *Example:* CRCW-combining can sum n numbers in **one step**; EREW needs Θ(log n) steps.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 28
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-030",
+      "front": "Exercise: In one CRCW PRAM step, processors P1, P2, P3, P4 write the values 5, 3, 5, 7 to the same cell. What is stored under the Common, Arbitrary, Combining (sum) and Priority schemes?",
+      "back": "Writes in the same step: P1 → 5, P2 → 3, P3 → 5, P4 → 7.\n\n| Scheme | Result |\n|---|---|\n| **Common** | **illegal / error**: the values are not all equal. (Common only allows concurrent writes if every processor writes the same value; with 5, 5 from P1 and P3 alone it would be fine.) |\n| **Arbitrary** | **any one of 5, 3, 5, 7**; the algorithm must be correct whichever wins |\n| **Combining (sum)** | 5 + 3 + 5 + 7 = **20** |\n| **Priority** (highest priority = lowest index, a common convention) | **5** (from P1). If the highest index has priority: 7. |\n\n**What this shows:**\n- Algorithms written for **Arbitrary** must not depend on which write wins, e.g. setting a flag \"found = 1\": all write the same thing anyway.\n- **Combining** is the most powerful: a global sum or max takes **one step** instead of log p.\n- Under **CREW or EREW**, this step would not be allowed at all; you would need a tree of exclusive writes (log₂ 4 = 2 steps to combine 4 values).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 28
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-031",
+      "front": "Describe the BSP (Bulk Synchronous Parallel) model.",
+      "back": "**BSP = Bulk Synchronous(ly) Parallel model.** A more realistic model than PRAM, with explicit communication and synchronization costs.\n\nA computation runs as a sequence of **supersteps**. Each superstep has three phases (see the figure: tall bars of local computation, crossing arrows for communication, a box for the barrier, then the next superstep):\n1. **Local computation** by each (virtual) processor, using only data in its own memory. The bars have **different lengths** because the processors' work differs.\n2. **Global communication:** processors send messages to each other. Messages sent in a superstep are only **available in the next one**.\n3. **Barrier synchronization:** all processors wait until everybody has finished the superstep.\n\n**Cost of a superstep** (standard BSP, beyond the slide): **w + h·g + l**\n- w: the longest local computation,\n- h: the maximum number of words sent or received by a processor (an h-relation),\n- g: communication cost per word (inverse bandwidth),\n- l: cost of the barrier.\n\n**Why useful:** simple and portable cost model; the **barrier** makes reasoning easy (no races between supersteps). Downside: the slowest processor determines each superstep, so **load imbalance costs directly**.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 29,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-032",
+      "front": "Describe the LogP model. What do L, o, g and P stand for?",
+      "back": "**LogP** is a model for **distributed-memory machines** (message passing), named after its four parameters:\n\n- **L: Latency**, the time a small message needs to travel **through the interconnection network** from the sending to the receiving processor.\n- **o: overhead**, the time a **processor is busy** sending or receiving a message (it cannot compute during that time). It occurs **on both sides**: o at the sender and o at the receiver.\n- **g: gap**, the minimum time between two consecutive message transmissions (or receptions) at one processor. **1/g is the per-processor communication bandwidth.** (The slide's figure shows only L, o and P; g is from the original LogP definition.)\n- **P: number of processors**, each with its **own local memory M**, connected by the network.\n\n**Cost of sending one small message:** **o + L + o = L + 2o** (send overhead, network latency, receive overhead).\n\n*Example:* L = 5 µs, o = 1 µs, g = 2 µs. One message: 1 + 5 + 1 = **7 µs**. Sending 10 messages back-to-back from one processor: the last one leaves after 1 + 9·2 = 19 µs (limited by g) and arrives at about 19 + 5 + 1 = 25 µs.\n\nCompared to PRAM, LogP captures **communication costs** and **limited bandwidth**; it is less structured than BSP (no forced supersteps).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 30,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-033",
+      "front": "What are benchmarks used for, and what are the two key considerations when designing them?",
+      "back": "**Benchmarks** are **experiments to produce data** for:\n- **hardware or software system evaluation** (which machine/compiler/library is better?),\n- **volume testing** (how does the system behave under large loads?),\n- **performance measurements**.\n\n**Two key considerations in benchmark design:**\n1. **Representative:** the benchmark **must capture the essential characteristics** (of the real workload) **with enough precision**. A benchmark that only exercises the integer ALU says little about a database server.\n2. **Reproducible:** **repeating the experiment gives the same results**, which **gives confidence in the results**. This means documenting hardware, software versions, compiler flags, input data, system load, and repeating runs (reporting mean/variation).\n\n*Example:* measuring a parallel sort on your laptop while a browser is updating in the background is neither reproducible (the background load varies) nor necessarily representative (is the input like real data? random vs nearly sorted?).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 31
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-034",
+      "front": "Which steps does a scientific method for designing and conducting benchmarks consist of?",
+      "back": "**Use a scientific method:**\n1. **Understand the purpose:** which **questions** should the benchmark answer?\n2. **Identify the data** needed, and the **collection tools and techniques**.\n3. **Identify experimental variables and controls** (what you vary, what you keep fixed).\n4. **Define test cases:** **workload, software, environment**.\n5. **Execute the tests and collect data.**\n6. **Analyze the data and present the results.**\n\n**Also:**\n- **Careful design of the test cases.**\n- **Identify necessary measurements and data-gathering tools *before* beginning the experiment.**\n- **Coordinate the measurements** (e.g. same time base and clock on all nodes).\n\n*Example applied to a lab:* question = \"how does my Pthreads matrix multiplication scale?\" → data = wall time per run; tool = `clock_gettime` around the kernel only → variables = threads 1, 2, 4, 8 (vary), n = 2048, same machine, same compiler flags (controls) → test cases = 5 runs each, idle machine → analysis = median time, speedup and efficiency against the best sequential version, plotted against p.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 32
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-035",
+      "front": "What is SPEC, and what does SPEC CPU2017 measure? How are results reported?",
+      "back": "**SPEC = Standard Performance Evaluation Corporation.** A **non-profit corporation** formed to **establish, maintain and endorse a standardized set of relevant benchmarks** that can be applied to the newest generation of high-performance computers. SPEC **develops benchmark suites** and also **reviews and publishes submitted results** from member organizations and other licensees.\n\n**SPEC CPU2017** (released June 2017):\n- Measures **system performance, mainly CPU, memory and compiler**.\n- **SPECrate2017 / SPECspeed2017 Integer:** **10 integer programs** (e.g. perlbench, gcc, x264, deepsjeng, xz).\n- **SPECrate2017 / SPECspeed2017 Floating Point:** **14 floating-point programs** (physics, ray tracing, molecular dynamics, weather/atmosphere/ocean modelling).\n- **All execution times are compared to a reference machine** (Sun Fire V490 with 2100 MHz UltraSPARC-IV+ chips): each benchmark's score is the ratio reference time / measured time, and the ratios are combined (geometric mean).\n\n*Beyond the slides:* **SPECspeed** runs one copy of each program and measures time (how fast is one job, possibly with many threads); **SPECrate** runs many copies at once and measures throughput (how much work per time).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 33
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 34
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 9
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-036",
+      "front": "What do SPECjbb2015 and the TPC benchmarks evaluate?",
+      "back": "**SPECjbb2015:**\n- Evaluates the performance of **server-side Java**.\n- **Emulates a three-tier client/server system**; the **business logic and object manipulation (the middle tier) dominate**.\n- **Exercises the JVM, the JIT compiler, garbage collection, threads**, and some aspects of the OS.\n- **Usage model:** a **world-wide supermarket company** whose IT infrastructure handles a mix of **point-of-sale requests, online purchases and data-mining operations**.\n\n**TPC (Transaction Processing Council) benchmarks** (database performance):\n- **TPC-A:** the **first on-line transaction processing (OLTP)** benchmark.\n- **TPC-B:** the original **database server** benchmark (**raw performance**).\n- **TPC-C:** **extended and updated transaction** benchmark (order-entry workload).\n- **TPC-D:** **decision support** (**query handling**) program.\n- **Used by companies to measure database performance**. They are **very demanding and complex**, and use **load drivers (\"virtual terminals\")** that simulate many users sending transactions.\n\n*Contrast:* SPEC CPU measures CPU/memory/compiler on compute programs; SPECjbb and TPC measure whole **server systems** (OS, I/O, runtime, database) under realistic transaction loads.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 35
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 36
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-037",
+      "front": "Name the classic kernel-based benchmarks and what each one tests.",
+      "back": "| Benchmark | What it tests |\n|---|---|\n| **Linpack** | **floating-point** performance through **linear algebra** (solving a dense system Ax = b with LU factorization). Still the basis of the **TOP500** list of supercomputers (as HPL). |\n| **Lapack** | **successor to Linpack**: a linear algebra library built on blocked algorithms that use the cache better. |\n| **Livermore loops** | **24 loop kernels** from scientific codes; the **first time MFLOPS were used** as a measure. |\n| **Dhrystone** | **integer** calculation performance (synthetic). |\n| **Whetstone** | **floating-point** calculation performance (synthetic). |\n\n**Some of these are not in use anymore** (Dhrystone and Whetstone are too small: they fit in cache and compilers can optimize them away, so they are not representative of modern workloads).\n\n**Kernel benchmarks** in general take **small but relevant parts of real applications**: cheaper to run and port than full applications, more realistic than purely synthetic programs, but they miss effects of the whole program (I/O, serial parts, memory footprint).\n\n*Note:* a kernel's speed is not the application's speed; quoting it as such is \"way to fool the masses\" #2.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 37
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 9
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-038",
+      "front": "'12 ways to fool the masses' when reporting parallel performance: list as many as you can.",
+      "back": "(D. H. Bailey's classic list, from the slides)\n\n1. Quote only **32-bit** performance results, not 64-bit results.\n2. Present performance figures for an **inner kernel as the performance of the entire application**.\n3. Quietly employ **assembly code** and other low-level language constructs.\n4. **Scale up the problem size** with the number of processors, but **omit any mention** of this fact.\n5. Quote performance results **projected to a full system**.\n6. Compare your results against **scalar, unoptimized** (Cray) code.\n7. When direct runtime comparisons are required, compare with an **old code on an obsolete system**.\n8. If MFLOPS must be quoted, base the operation count on the **parallel implementation**, not on the best sequential one.\n9. Quote performance in terms of **processor utilization, parallel speedup or MFLOPS per dollar** (instead of runtime).\n10. **Mutilate the algorithm** used in the parallel implementation to match the architecture.\n11. Measure parallel run times on a **dedicated system**, but conventional run times in a **busy environment**.\n12. If all else fails, **show pretty pictures and animated videos**, and don't talk about performance.\n\n**The common theme:** the honest measures are **wall-clock time** and **speedup against the best sequential program** on the **same problem**, under the **same conditions**, with everything stated.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 38
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 39
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-039",
+      "front": "Exercise: Which 'way to fool the masses' is used in each case? (a) 'Our code reaches 92% of peak on 1024 cores' (no times given). (b) Parallel runs on an empty cluster, serial runs on a shared login node. (c) 'Speedup 120 on 128 cores' – with a 128× larger mesh at 128 cores. (d) Parallel code compared with a 1995 Fortran version on a 1995 workstation.",
+      "back": "**(a) #9:** performance quoted as **processor utilization** (or MFLOPS per dollar, or speedup) **instead of runtime**. High utilization can come from doing lots of redundant work; it says nothing about time to solution. Ask: how long does it take, and compared to what?\n\n**(b) #11:** **parallel runtimes measured on a dedicated system, serial runtimes in a busy environment.** The serial time is inflated by other users, so the speedup looks too good.\n\n**(c) #4:** **scaling the problem size with the number of processors without saying so.** That is a scaled (Gustafson) speedup, which is legitimate *only if stated*; presented as a normal fixed-size speedup it is misleading.\n\n**(d) #7** (and close to **#6**): **compared with old code on an obsolete system**. Any modern code on modern hardware wins; the comparison says nothing about the parallelization.\n\n**How to report honestly:** wall-clock times; speedup relative to the **best available sequential code** on the **same machine**, same problem, same conditions; state problem sizes, compiler flags, and whether the scaling is strong (fixed n) or weak (n grows with p).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 38
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 39
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-040",
+      "front": "Compare the three parallel computational models PRAM, BSP and LogP. Which aspects of a real machine does each capture?",
+      "back": "| | **PRAM** | **BSP** | **LogP** |\n|---|---|---|---|\n| memory | one **shared** memory | **distributed** (local memories) | **distributed** (local memories) |\n| synchronization | **global clock**, lock-step | **barrier** after each superstep | **asynchronous** messages |\n| communication cost | **none** (unit-time access to any cell) | per superstep: **h·g + l** | **L, o, g** per message |\n| contention | ignored (except EREW/CREW rules) | through h (max words per processor) | through g (bandwidth limit) |\n| use | **inherent parallelism**, theoretical lower bounds | portable algorithm design with simple cost formula | detailed message-level analysis |\n\n**Trade-off:** the more realistic the model, the harder the analysis.\n- PRAM is easiest but **overestimates** performance: on a real machine, accessing remote data costs hundreds of cycles.\n- BSP forces a structure (compute, communicate, barrier) that makes costs predictable.\n- LogP models individual message costs (latency, overhead on CPUs, bandwidth gap), useful for e.g. designing broadcast trees.\n\n*Example:* summing n numbers: PRAM log n steps of unit cost; LogP each of the log p combining steps costs about L + 2o; BSP each step is a superstep costing g + l, so log p · (g + l).",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 27
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 29
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 30
+        }
+      ]
+    },
+    {
+      "id": "mpp-f4-041",
+      "front": "Exercise: A program spends 10 s serially. On 4 processors, each processor computes 2.8 s, communicates 0.4 s, and P0 additionally does a 0.6 s serial setup while the others wait. Find T_4, speedup, efficiency, and how the overhead splits into its sources.",
+      "back": "**Timeline:** all processors wait for P0's serial setup (0.6 s), then each computes 2.8 s and communicates 0.4 s.\n**T₄ = 0.6 + 2.8 + 0.4 = 3.8 s**\n\n**Speedup:** S = 10 / 3.8 ≈ **2.63**\n**Efficiency:** E = 2.63 / 4 ≈ **0.66**\n**Cost:** C = 4 × 3.8 = 15.2 s → **overhead T_o = 15.2 − 10 = 5.2 s**\n\n**Splitting the overhead** (useful serial work: 0.6 s setup + 9.4 s parallelizable work = 10 s):\n- **Idling:** 3 processors × 0.6 s waiting during setup = **1.8 s**\n- **Communication:** 4 × 0.4 s = **1.6 s**\n- **Excess computation:** total computation = 0.6 + 4 × 2.8 = 11.8 s vs 10 s serial → **1.8 s** of extra work (e.g. duplicated boundary computations)\n- Sum: 1.8 + 1.6 + 1.8 = **5.2 s** ✓\n\n**Which to attack first?** All three are similar here. Parallelizing the setup would cut idling (Amdahl-type serial part); merging messages would reduce communication; avoiding duplicated work cuts the excess.",
+      "sources": [
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 11
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 13
+        },
+        {
+          "doc": "MPP-F4-PERF",
+          "page": 22
+        }
+      ]
+    }
+  ]
+}

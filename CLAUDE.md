@@ -27,7 +27,7 @@ A local flashcard app (`start.py`, Python stdlib only, plus `web/`). Courses are
 ## New lecture slides (Multiprocessor Programming)
 
 The teacher hands out PDFs with **4 slides per page** (`*_4p.pdf`).
-1. The user puts them in `multiprocessor/lectures/4p-originals/` (gitignored).
+1. The user puts them in `multiprocessor/lectures/4p-originals/` (gitignored). Sometimes they drop them straight into `multiprocessor/lectures/` instead: move them into `4p-originals/` first.
 2. Split: `pip install pypdf` (a scratch venv is fine), then `python3 tools/split_nup.py multiprocessor/lectures/4p-originals/*_4p.pdf`. This writes `Name.pdf` into `multiprocessor/lectures/`. It crops on each slide's clipping rectangle without re-rendering anything, and skips empty cells on the last page. Check that the slide counts look right.
 3. Add each split PDF to `materials.json` with an id like `MPP-F4-<TOPIC>` (ids must be unique across courses) and a short label like `F4 Topic`.
 
@@ -37,7 +37,7 @@ The teacher hands out PDFs with **4 slides per page** (`*_4p.pdf`).
 - **Thorough.** Cover everything exam-relevant on the slides, ~40–50 cards per lecture. Skip course-admin slides (schedule, lab logistics, exam points).
 - **Answers are fairly long (~800–1000 characters) with examples**: worked numbers, small code snippets (C/Pthreads/MPI), tables, analogies. Include exercise-style cards too (calculations, "which X fits this situation", "find all dependencies in…").
 - **Figures: don't draw ASCII art.** If a slide's picture explains the answer, mark that source `"show": true`. The slide then opens next to the answer by itself. Describe patterns in words if needed.
-- **Read every slide as an image, not just `pdftotext`.** Many slides are pictures of text, or diagrams whose text extraction is garbled (formulas, figures). Render with `pdftoppm -r 110 -png` and look at them, zooming into dense figures.
+- **Read every slide as an image, not just `pdftotext`.** Many slides are pictures of text, or diagrams whose text extraction is garbled (formulas, figures). Render with `pdftoppm -r 190 -png` and paste them 2×2 into one image with Pillow (a 4-up grid of ~987×555 slides stays readable and cuts the number of image reads by 4); zoom into dense figures at `-r 400`.
 - **Check the facts against the slides.** When a slide has a mistake (off-by-one, missing argument, a misleading graph edge), say so in the card. When you add something that goes beyond the slides, make that clear.
 - `sources[].page` is the page number in the **split** PDF (= slide number).
 - A good way to build a deck is a small Python script in the scratchpad that writes the JSON (`json.dump(..., indent=2, ensure_ascii=False)`). It avoids escaping trouble in long markdown.
@@ -55,3 +55,4 @@ Newest last. One or two lines per entry: what was done, and what's next.
 
 - 2026-11-06: added the `mpp` course, the split tool, the `show` auto-open feature, and decks F1 (41 cards), F2 (47), F3 (49). Next: F4 when its slides arrive (week 46: performance analysis, R&R Chap 4; F5 principles for parallel algorithm design).
 - 2026-11-06: Docker + Cloudflare tunnel setup (`compose.yaml`, `Dockerfile`, `.env.example`, `data/.gitkeep`), new `start.py` flags `--host`, `--share-port`, `--public-url`, env `SHARE_KEY`, `Secure` cookie over HTTPS. Tested locally with a dummy token; not yet run against a real tunnel.
+- 2026-11-12: split F4 (39 slides) and F5 (55 slides), added `MPP-F4-PERF` and `MPP-F5-DESIGN`, decks F4 (41 cards, performance analysis) and F5 (51 cards, parallel algorithm design). Slide errors flagged in cards: F4 s9 SPEC name, F5 s13/14 missing 9834, F5 s29 D indices. Next: F6 when its slides arrive (data decomposition, per F5 slide 24).
