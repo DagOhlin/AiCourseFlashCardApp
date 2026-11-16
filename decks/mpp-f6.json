@@ -1,0 +1,631 @@
+{
+  "id": "mpp-f6",
+  "course": "mpp",
+  "name": "F6 · Dense Matrix Algorithms",
+  "description": "Matrix-vector multiplication (row/column variants, MPI and shared memory, 2-D partitioning), matrix-matrix multiplication (block view, simple algorithm, Cannon's algorithm), Gaussian elimination (1-D/2-D, block vs cyclic, pipelining, partial pivoting), back-substitution",
+  "group": "Lectures",
+  "order": 6,
+  "cards": [
+    {
+      "id": "mpp-f6-001",
+      "front": "Why do parallel matrix algorithms usually use *data decomposition*, and which partitionings are typical?",
+      "back": "**Matrices and vectors have a regular structure**, so the natural way to create parallelism is to split the **data** and let each process compute \"its\" part (data decomposition, see F5). Depending on the algorithm, the decomposition is of the **input**, the **output** or **intermediate** data.\n\n**Typical partitionings** (1-D = by rows or columns, 2-D = by blocks of rows *and* columns):\n\n| Partitioning | Who owns row i (n rows, p processes, 0-based) |\n|---|---|\n| 1-D **block** | process ⌊i / (n/p)⌋, i.e. consecutive rows |\n| 1-D **cyclic** | process i mod p (round-robin) |\n| 1-D **block-cyclic** | blocks of b rows dealt out round-robin: process ⌊i/b⌋ mod p |\n| 2-D block (checkerboard) | element (i,j) goes to process (⌊i/(n/√p)⌋, ⌊j/(n/√p)⌋) on a √p × √p grid |\n\n**Example:** n = 8, p = 4. Block: P0 = rows 0–1, P1 = 2–3, P2 = 4–5, P3 = 6–7. Cyclic: P0 = rows 0 and 4, P1 = 1 and 5, P2 = 2 and 6, P3 = 3 and 7.\n\n**Why it matters:** block distributions give **locality** (few, large messages), cyclic ones give **load balance** when the work per row changes during the algorithm (e.g. Gaussian elimination, where the active part shrinks). 2-D partitionings expose more parallelism (up to n² processes) and usually need less communication per process.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 3
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-002",
+      "front": "Matrix-vector multiplication: define the problem and the serial work W.",
+      "back": "**Problem:** multiply a dense **n × n matrix A** with an **n × 1 vector x** to get the **n × 1 result vector y**: A · x = y. In the general form on slide 5: A is **n × m**, b ∈ ℝᵐ, and the result c ∈ ℝⁿ with\n\n  **cᵢ = Σⱼ₌₁..ₘ aᵢⱼ · bⱼ**, i = 1, …, n.\n\n**Serial work:** every element aᵢⱼ is used exactly once in one multiply-add, so the algorithm needs **n² multiplications and additions**: **W = n²** (Θ(n²)), or n·m for the rectangular case.\n\n**Small example:**\n```\n| 1 2 |   | 5 |   | 1·5 + 2·6 |   | 17 |\n| 3 4 | · | 6 | = | 3·5 + 4·6 | = | 39 |\n```\n4 multiplications, 4 additions (counting the first add into 0), so W = n² = 4.\n\n**Why this is interesting for parallelism:** the work is only Θ(n²) and every matrix element is used **once**, so there is **no data reuse**. Communication of Θ(n) or Θ(n²/p) words is therefore relatively expensive compared to matrix-matrix multiplication (Θ(n³) work on Θ(n²) data), and the choice of data distribution matters a lot.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 4
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 5
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-003",
+      "front": "Matrix-vector product: describe the two sequential variants (scalar products vs. linear combination of columns). Why are they equivalent?",
+      "back": "Both compute c = A · b, but with the **i and j loops in different order**.\n\n**(1) n scalar products** (row-oriented): cᵢ = (aᵢ, b), the scalar product of **row i** of A with b.\n```c\nfor (i=0; i<n; i++) c[i] = 0;\nfor (i=0; i<n; i++)\n  for (j=0; j<m; j++)\n    c[i] = c[i] + A[i][j] * b[j];\n```\n\n**(2) Linear combination of columns** (column-oriented): A·b = Σⱼ bⱼ · ãⱼ, where ãⱼ is **column j** of A. For each j, column j scaled by bⱼ is added to the result.\n```c\nfor (i=0; i<n; i++) c[i] = 0;\nfor (j=0; j<m; j++)\n  for (i=0; i<n; i++)\n    c[i] = c[i] + A[i][j] * b[j];\n```\n\n**Why equivalent:** the loops over i and j can be **exchanged because of data independence**: every update c[i] += A[i][j]·b[j] only depends on earlier updates of the same c[i], and the additions for one c[i] still happen in the same j-order. (In floating point the result is identical here, since the order of j for each c[i] is unchanged.)\n\n**Example** with A = [[1,2],[3,4]], b = (5,6): variant 1 computes c₀ = 1·5+2·6 = 17, then c₁ = 39. Variant 2 adds 5·(1,3) = (5,15), then 6·(2,4) = (12,24) → (17,39).\n\n> Small slide slips: slide 6 says \"rows a₁…aₙ **von** A\" (German for *of*), and slide 7 says \"for each j = 0, …, n−1\" where it should be m−1.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 6
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 7
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-004",
+      "front": "Which two parallel implementations of the matrix-vector product follow from the two sequential variants, and what communication does each need?",
+      "back": "**(a) Row-oriented (scalar products):** each processor owns about **n/p rows** of A and computes **n/p scalar products**, i.e. n/p complete components of c.\n- Needs: the **whole vector b** on every processor (b replicated, or gathered first).\n- Afterwards each processor has a **block of c**. If c must be available everywhere (e.g. as the next b in an iterative method), a **multi-broadcast (all-gather)** is needed.\n- No partial sums have to be combined.\n\n**(b) Column-oriented (linear combination):** each processor owns about **n/p columns** of A and the matching **n/p entries of b**, and computes a **partial linear combination** Σ over its columns of bⱼ·ãⱼ, a **full-length vector of partial sums**.\n- Needs: only its own part of b (no broadcast of b).\n- Afterwards the p partial vectors must be **added**: a **reduction** (sum) of n-element vectors, e.g. `MPI_Reduce` or, if each processor should get its own block of c, `MPI_Reduce_scatter`. *(The communication operations for (b) go beyond what the slide says.)*\n\n**Comparison:**\n\n| | owns | input comm. | output comm. |\n|---|---|---|---|\n| (a) rows | n/p rows | b replicated | all-gather of c (if needed) |\n| (b) columns | n/p columns | none | reduction of n-vectors |\n\nBoth have the same arithmetic (n²/p per processor); they differ in **which** collective operation is needed and where the data must be.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 8
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-005",
+      "front": "Matrix-vector product on distributed memory with a row-oriented block distribution: which data does processor P_k own, and why is a multi-broadcast needed at the end?",
+      "back": "**Setup:** p processors P₁…P_p with **distributed memory**; each processor computes the scalar products for the rows it owns.\n\n**Data distribution:**\n- **A: row-oriented blockwise.** P_k stores the rows **aᵢ for i = n/p·(k−1)+1, …, n/p·k** (1-based, k = 1…p).\n- **b: replicated** on every processor (each needs all of b for its scalar products).\n- **Result c: block-wise distributed**: P_k computes exactly the components cᵢ for its rows.\n\n**Example:** n = 12, p = 4: P₁ owns rows 1–3, P₂ rows 4–6, P₃ rows 7–9, P₄ rows 10–12, and P₃ computes c₇, c₈, c₉.\n\n**Why a multi-broadcast:** when the product is used **inside a larger algorithm**, typically an **iterative method** (e.g. Jacobi, power iteration: x⁽ᵗ⁺¹⁾ = A·x⁽ᵗ⁾), the result c becomes the next input vector and must have **the same distribution as b**, i.e. be **replicated**. So each P_k sends its block (c_{n/p·(k−1)+1}, …, c_{n/p·k}) to **all other processors**: a **multi-broadcast** (= all-to-all broadcast = all-gather). The figure on slide 10 shows: A split in row blocks P1–P4, b replicated, c split in blocks, then multi-broadcast → c replicated.\n\n**Cost (beyond the slides, Grama-style):** computation n²/p, all-gather of n/p words from each process ≈ t_s·log p + t_w·n (hypercube), so T_P ≈ n²/p + t_s log p + t_w n.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 9
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 10,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-006",
+      "front": "Explain the SPMD program for the row-wise distributed matrix-vector product with MPI (local_A, local_c, MPI_Allgather).",
+      "back": "Every processor P_k (k = 1…p) runs **the same program** (SPMD) on its own data:\n\n```c\nlocal_n = n/p;\nfor (i=0; i<local_n; i++) local_c[i] = 0;\nfor (i=0; i<local_n; i++)\n  for (j=0; j<m; j++)\n    local_c[i] = local_c[i] + local_A[i][j] * b[j];\nMPI_Allgather(local_c, local_n, MPI_DOUBLE,\n              global_c, local_n, MPI_DOUBLE, comm);\n```\n\n**Local data:**\n- `local_A` has size local_n × m and holds the processor's rows: **local_A[i][j] = A[i + (k−1)·n/p][j]**.\n- `b` is the full (replicated) vector.\n- `local_c` (size local_n) holds the computed block of the result.\n\n**MPI_Allgather** is the **multi-broadcast**: every process contributes `local_n` doubles and every process receives all p blocks, concatenated in rank order, in `global_c`. Afterwards **c[i + (k−1)·n/p] = local_c[i]** of process k, on every process.\n\n**Example:** n = 8, p = 4 → local_n = 2. Process k = 3 has local_A[0] = A[4], local_A[1] = A[5] (0-based global rows), computes c[4], c[5], and after the Allgather everyone has c[0..7].\n\n**Note:** a single collective replaces p·(p−1) point-to-point sends, and MPI can implement it efficiently (e.g. recursive doubling in log p steps).",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 11
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 12,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-007",
+      "front": "Matrix-vector product on **shared memory**: how is the work distributed, why are there no access conflicts, and why is synch() needed?",
+      "back": "**SPMD program** where each thread has a **private variable k** = its ID (1…p). There is **no explicit data distribution**: A, b and c live in shared memory; only the **computation** is distributed.\n\n```c\nlocal_n = n/p;\nfor (i=0; i<local_n; i++) c[i+(k-1)*local_n] = 0;\nfor (i=0; i<local_n; i++)\n  for (j=0; j<m; j++)\n    c[i+(k-1)*local_n] =\n      c[i+(k-1)*local_n] + A[i+(k-1)*local_n][j] * b[j];\nsynch();\n```\n\n**Work split:** thread k computes the n/p components c[(k−1)·n/p … k·n/p − 1] and uses the matching n/p rows of A.\n\n**No access conflict:** each thread **writes only its own components of c**. A and b are only **read**, and concurrent reads are harmless. So no locks/mutexes are needed. (Different from the column-oriented variant, where all threads would add into the *same* c[i] → race conditions, needing locks or private partial vectors.)\n\n**Why synch() (a barrier):** after the loop, c is complete only when **all** threads are done. If c is used afterwards (e.g. as the next b), no thread may continue before everyone has finished → barrier.\n\n**Compared with distributed memory:** no multi-broadcast is needed, since c is already \"replicated\" in the shared memory. But watch out for **false sharing** at the borders between the threads' parts of c (see F7).",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 13
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 14
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-008",
+      "front": "Exercise: on shared memory, a student parallelizes the **column-oriented** matrix-vector product by giving each thread n/p columns (the j loop). What goes wrong, and how can it be fixed?",
+      "back": "**The code per thread k:**\n```c\nfor (j = (k-1)*n/p; j < k*n/p; j++)\n  for (i = 0; i < n; i++)\n    c[i] = c[i] + A[i][j] * b[j];   /* all threads write every c[i]! */\n```\n\n**Problem: race condition.** Every thread adds into **every** component c[i]. `c[i] = c[i] + …` is a read-modify-write: two threads can both read the old c[i], add their contributions and write back, so **one update is lost**.\n\n**Example:** c[0] = 0; thread 1 wants to add 5, thread 2 wants to add 7. T1 reads 0, T2 reads 0, T1 writes 5, T2 writes 7 → c[0] = 7 instead of 12.\n\n**Fixes** *(beyond the slides)*:\n1. **Private partial vectors:** each thread accumulates into its own `my_c[n]`, then the vectors are summed (a reduction), e.g. each thread sums one slice of c over all partial vectors after a barrier. Costs n·p extra memory, but has no locks in the inner loop.\n2. **Locks/atomics per c[i]:** correct, but **very slow** (n² lock operations, plus heavy cache-line ping-pong).\n3. **Use the row-oriented variant instead** (slides 13–14): each thread writes only its own c[i] → **no access conflict**, no locks needed. This is why the slides choose it for shared memory.\n\n**Also:** even the per-thread private vectors can suffer from **false sharing** if they are allocated next to each other and written heavily. Padding or allocating them separately helps (see F7).",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 6
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 7
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 13
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-009",
+      "front": "Exercise: 1-D row-wise matrix-vector product with n = 4096, p = 64, t_s = 50 µs, t_w = 0.01 µs/word, 1 ns per multiply-add. Estimate T_P, speedup and efficiency.",
+      "back": "*(Uses the textbook cost model t_comm = t_s + t_w·m and an all-gather costing t_s log p + t_w·n; these formulas go beyond the slides.)*\n\n**Serial:** W = n² = 4096² ≈ 1.68·10⁷ multiply-adds → T_S ≈ **16.8 ms**.\n\n**Parallel, each process:**\n- computation: n²/p = 16.8·10⁶ / 64 ≈ 2.62·10⁵ → **0.262 ms**\n- all-gather of x / the result: t_s·log p + t_w·n = 50 µs·6 + 0.01 µs·4096 = 300 + 41 µs ≈ **0.341 ms**\n- **T_P ≈ 0.603 ms**\n\n**Speedup** S = 16.8 / 0.603 ≈ **28**; **efficiency** E = 28/64 ≈ **0.43**.\n\n**Interpretation:** communication (0.34 ms) is already **larger** than computation (0.26 ms). Matrix-vector multiplication has **no data reuse** (Θ(n²) work on Θ(n²) data), so it parallelizes poorly on distributed memory unless n is very large. Doubling n to 8192 multiplies the computation by 4 (1.05 ms) but the communication only grows to about 0.38 ms → E ≈ 0.73.\n\n**With 2-D partitioning** (8 × 8 grid) the t_w part shrinks to t_w·(n/√p)·log p = 0.01·512·6 ≈ 31 µs, but there are ~3 log p start-ups for align + broadcast + reduce, so at this size the start-up term dominates either way.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 9
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 12
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-010",
+      "front": "Which collective communication operations appear in the dense matrix algorithms, and where is each used?",
+      "back": "| Operation | What it does | Used in |\n|---|---|---|\n| **One-to-all broadcast** | one process sends the same data to all others (in a group) | 2-D matrix-vector: diagonal process broadcasts xⱼ down its column; Gaussian elimination: the normalized pivot row (1-D), A[i,k] along rows and A[k,j] down columns (2-D) |\n| **All-to-one reduction** | data from all processes is combined (e.g. summed) at one process | 2-D matrix-vector: partial products of a row are summed into yᵢ |\n| **All-to-all broadcast = multi-broadcast = all-gather** | every process sends its block to all others; afterwards everyone has all blocks | 1-D matrix-vector: replicate the result c (`MPI_Allgather`); simple matrix-matrix algorithm: A blocks along rows, B blocks along columns |\n| **Reduction of vectors / reduce-scatter** | sum p partial vectors elementwise | column-oriented matrix-vector product *(beyond the slides)* |\n| **Circular shift** (with wraparound) | every process sends to its neighbour in a ring | Cannon's algorithm: A blocks left, B blocks up |\n| **Point-to-point forwarding** (pipelining) | pass a row/value on to the next process | pipelined Gaussian elimination and back-substitution |\n\n**Typical costs on a hypercube (textbook, for message size m):**\n- one-to-all broadcast / all-to-one reduction: (t_s + t_w m) log p\n- all-to-all broadcast: t_s log p + t_w m (p − 1)\n- circular shift by one: t_s + t_w m\n\n**Rule of thumb:** collectives over **all p** processes cost a log p factor in start-ups; restricting them to a **row or column** of a √p × √p grid (2-D partitioning) makes both the group and the message smaller.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 10
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 12
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 15
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 18
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 20
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 29
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-011",
+      "front": "Matrix-vector multiplication with **2-D partitioning** (one element per process, p = n²): describe the three communication steps.",
+      "back": "**Setup:** the n × n matrix is distributed over an **n × n grid of p = n² processes**, each owning **one element aᵢⱼ**. The vector x is initially stored only in the **last column** of processes (process (i, n−1) holds xᵢ).\n\n**Step 1: align the vector along the diagonal.** Each xᵢ is sent from the last column to the diagonal process P_{i,i} (figure (a)). Why the diagonal? Process (i,j) needs **xⱼ**, and xⱼ is needed by the whole **column j**, so xⱼ should start in column j.\n\n**Step 2: one-to-all broadcast in each column.** Diagonal process P_{j,j} broadcasts xⱼ to all processes in column j. All n columns do this **simultaneously** (n parallel broadcasts, figure (b)). Now process (i,j) has aᵢⱼ and xⱼ and computes **aᵢⱼ · xⱼ**.\n\n**Step 3: all-to-one reduction.** The products of row i must be summed: yᵢ = Σⱼ aᵢⱼxⱼ. This is an all-to-one **sum reduction within each row of processes**, leaving yᵢ in the last column (figure (c), (d)). So y ends up distributed like x was.\n\n> **Slide wording:** slide 15 says the reduction is \"along the columns\". The partial products of one *row* are summed (the arrows in figure (c) are horizontal), so it is a reduction **within each process row** (across the columns).\n\n**Cost (beyond the slides, Grama):** each step is a broadcast/reduction over n processes: Θ(log n). So T_P = Θ(log n) with n² processes. Cost Θ(n² log n) is **not cost-optimal** (W = n²). With p < n² (blocks of (n/√p)×(n/√p)) it becomes T_P ≈ n²/p + t_s log p + t_w(n/√p) log p, which is cost-optimal for p = O(n²/log² n).",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 15
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 16,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-012",
+      "front": "Compare 1-D (row) and 2-D (block) partitioning for matrix-vector multiplication. Which scales better and why?",
+      "back": "*(The slides show both algorithms; the cost formulas below come from the textbook, Grama et al. Ch. 8.1.)*\n\n**1-D row partitioning, p processes** (each has n/p rows):\n- comm: all-to-all broadcast (all-gather) of x: **t_s log p + t_w n**\n- comp: n²/p\n- **T_P ≈ n²/p + t_s log p + t_w n**\n\n**2-D block partitioning, √p × √p grid** (each has an (n/√p) × (n/√p) block):\n- comm: align x, broadcast **n/√p** words in each column, reduce **n/√p** words in each row: ≈ **t_s log p + t_w (n/√p) log p**\n- comp: n²/p\n- **T_P ≈ n²/p + t_s log p + t_w (n/√p) log p**\n\n**Why 2-D is better:** the per-process communication volume is **n/√p** instead of **n**. In 1-D every process must receive the *whole* vector x; in 2-D a process only needs the n/√p entries that match its block columns.\n\n**Numbers:** n = 10 000, p = 100: 1-D receives ~10 000 words of x per process; 2-D only ~1 000 (times log p for the tree steps). Computation is n²/p = 10⁶ in both cases.\n\n**Limits on p:** 1-D can use at most **p = n** processes (one row each); 2-D up to **p = n²**. Isoefficiency (from the book): 1-D W = Θ(p²), 2-D W = Θ(p log² p), so **2-D is more scalable**.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 9
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 15
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 16
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-013",
+      "front": "Matrix-matrix multiplication: what is the serial complexity, and what is the *block* view of the algorithm?",
+      "back": "**Problem:** C = A × B for two dense **n × n** matrices. The standard algorithm cᵢⱼ = Σₖ aᵢₖ·bₖⱼ needs n multiply-adds for each of the n² elements: **O(n³)**, precisely 2n³ flops (n³ multiplications + n³ additions).\n\n**Block operations:** view each n × n matrix as a **q × q array of blocks** Aᵢⱼ (0 ≤ i, j < q), where each block is an **(n/q) × (n/q) submatrix**. The same formula then holds for blocks:\n\n  **Cᵢⱼ = Σₖ₌₀..q₋₁ Aᵢₖ · Bₖⱼ**\n\nwhere each term is a small matrix multiplication and the sum is a matrix addition. In total we do **q³ block multiplications**, each on (n/q) × (n/q) matrices: q³ · (n/q)³ = n³ multiply-adds, the same work as before.\n\n**Example:** n = 1024, q = 4 → 16 blocks of 256 × 256 per matrix. Computing C₁₂ = A₁₀B₀₂ + A₁₁B₁₂ + A₁₂B₂₂ + A₁₃B₃₂ takes 4 block products; all 16 blocks of C take 4³ = 64 block products of 2·256³ ≈ 33.5 Mflop each.\n\n**Why blocks help:**\n- **Parallelism:** with q = √p, each process gets one block of C (an owner-computes mapping).\n- **Cache reuse:** a block that fits in the cache is reused (n/q) times per element; this is also why serial libraries use blocking.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 17
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-014",
+      "front": "Describe the simple parallel matrix-matrix multiplication algorithm on a √p × √p process grid. What is its main drawback?",
+      "back": "**Setup:** A and B are split into **p blocks** Aᵢⱼ, Bᵢⱼ (0 ≤ i, j < √p) of size **(n/√p) × (n/√p)**. Process **Pᵢⱼ** initially stores **Aᵢⱼ and Bᵢⱼ** and computes block **Cᵢⱼ** of the result.\n\n**What Pᵢⱼ needs:** Cᵢⱼ = Σₖ Aᵢₖ · Bₖⱼ requires **all blocks Aᵢₖ of its block row** and **all blocks Bₖⱼ of its block column**, for 0 ≤ k < √p.\n\n**Algorithm:**\n1. **All-to-all broadcast of the A blocks along each process row** → every process in row i gets Aᵢ₀ … Aᵢ,√p−1.\n2. **All-to-all broadcast of the B blocks along each process column** → every process in column j gets B₀ⱼ … B√p−1,j.\n3. **Local multiplication:** Cᵢⱼ = Σₖ AᵢₖBₖⱼ (√p block products, n³/p flops-pairs).\n\n**Example:** p = 16 (4 × 4 grid): P₂₁ receives A₂₀, A₂₂, A₂₃ from its row and B₀₁, B₂₁, B₃₁ from its column, then computes C₂₁ = A₂₀B₀₁ + A₂₁B₁₁ + A₂₂B₂₁ + A₂₃B₃₁.\n\n**Drawback, memory (beyond the slides, Grama):** after the broadcasts every process holds **2√p blocks** instead of 2, i.e. 2√p · n²/p = 2n²/√p words. Total memory is Θ(n²√p), a factor √p more than the serial algorithm: **not memory-optimal**. Communication time ≈ 2(t_s log √p + t_w (n²/p)(√p − 1)).\n\n**Cannon's algorithm** fixes the memory problem: same computation, but blocks are **rotated** so each process holds only one A and one B block at a time.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 18
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-015",
+      "front": "What is the idea of Cannon's algorithm?",
+      "back": "**Problem with the simple algorithm:** every process collects a whole block row of A and block column of B (√p blocks each), which wastes memory.\n\n**Idea:** schedule the computations so that, **at any given time, each of the √p processes in row i uses a different block Aᵢₖ**. Since no two processes in a row need the same Aᵢₖ at the same time, the blocks can be **systematically rotated** among the processes: after each submatrix multiplication, every process passes its A block to its neighbour and gets a **fresh Aᵢₖ** from the other neighbour. The same is done with the B blocks in the columns.\n\n**Result:** each process stores **only one A block and one B block** at any time (plus its C block), so the algorithm is **memory-optimal** (Θ(n²) total memory), and it only needs **nearest-neighbour communication** on a 2-D torus (wraparound mesh).\n\n**Analogy:** a round table where each person must read every page of a book: instead of copying the whole book for everybody, each person reads one page and then passes it to the left. After √p rounds everyone has read all pages, and only one copy existed.\n\n**Cost (beyond the slides, Grama):** √p shift steps of one block (n²/p words) each for A and B, plus the initial alignment:\n  T_P ≈ n³/p + 2√p·t_s + 2t_w·n²/√p (+ alignment, of the same order).\nThis equals the simple algorithm's communication volume but with Θ(n²/p) memory per process.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 19
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-016",
+      "front": "Describe the steps of Cannon's algorithm: initial alignment, multiply, shift. What does Pᵢⱼ hold after the alignment?",
+      "back": "On a √p × √p grid of processes, with wraparound (torus):\n\n**1. Initial alignment:**\n- Shift every block **Aᵢⱼ to the left by i steps** (with wraparound): row 0 does not move, row 1 moves 1 step, row 2 moves 2 steps, …\n- Shift every block **Bᵢⱼ up by j steps** (with wraparound): column 0 does not move, column 1 moves 1 step, …\n\nAfter this, process **Pᵢⱼ holds A_{i,(i+j) mod √p} and B_{(i+j) mod √p, j}**: the inner indices match, so the two blocks can be multiplied.\n\n**2. Multiply:** Cᵢⱼ += A·B of the two local blocks.\n\n**3. Shift:** every A block moves **one step left**, every B block **one step up** (with wraparound). Now Pᵢⱼ holds A_{i,(i+j+1) mod √p} and B_{(i+j+1) mod √p, j}, which again match.\n\n**4. Repeat** multiply + shift until all **√p** block products are done (√p multiplications, √p − 1 shifts after the alignment).\n\n**Check with the 4 × 4 figure (slide 21c):** P₁₀ holds A₁₁ and B₁₀ (inner index (1+0) mod 4 = 1 ✓); P₀₂ holds A₀₂, B₂₂; P₂₃ holds A₂₁, B₁₃ ((2+3) mod 4 = 1 ✓).\n\nEach process uses every k = 0…√p−1 exactly once, in the order k = (i+j), (i+j+1), … mod √p, so the result Cᵢⱼ = Σₖ AᵢₖBₖⱼ is complete.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 20
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 21,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-017",
+      "front": "Exercise (Cannon): 3 × 3 process grid. Which blocks does P₁₂ hold after the initial alignment and after each shift, and what does it compute?",
+      "back": "Rule: after the alignment Pᵢⱼ holds **A_{i,(i+j) mod √p}** and **B_{(i+j) mod √p, j}**, and every shift increases the inner index by 1 (mod √p).\n\nFor **P₁₂**, √p = 3: (i+j) mod 3 = (1+2) mod 3 = **0**.\n\n| Step | A block | B block | product added to C₁₂ |\n|---|---|---|---|\n| after alignment | A₁₀ | B₀₂ | A₁₀·B₀₂ |\n| after shift 1 | A₁₁ | B₁₂ | A₁₁·B₁₂ |\n| after shift 2 | A₁₂ | B₂₂ | A₁₂·B₂₂ |\n\n**Result:** C₁₂ = A₁₀B₀₂ + A₁₁B₁₂ + A₁₂B₂₂ ✓ (exactly Σₖ A₁ₖBₖ₂).\n\n**Where did the blocks come from?**\n- A₁₀ started at P₁₀. Row 1 shifts left by 1, so A₁₀ moves from column 0 to column (0−1) mod 3 = 2 → P₁₂ ✓.\n- B₀₂ started at P₀₂. Column 2 shifts up by 2, so B₀₂ moves from row 0 to row (0−2) mod 3 = 1 → P₁₂ ✓.\n- In each later shift P₁₂ gets A from its right neighbour P₁₀ (wraparound) and B from the neighbour below, P₂₂.\n\n**Totals for a 3 × 3 grid:** 3 block multiplications per process, and 2 shift steps after the alignment (each moving one A and one B block).",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 20
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 21
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-018",
+      "front": "Exercise (Cannon, 4 × 4 grid): where do blocks A₂,₁ and B₂,₁ end up after the initial alignment? How much data does each process send in total?",
+      "back": "**Alignment rules:** A blocks in row i shift **left by i** (with wraparound), B blocks in column j shift **up by j**.\n\n**A₂,₁:** row 2 → shift left 2 steps: column (1 − 2) mod 4 = **3** → ends at **P₂,₃**.\nCheck: P₂,₃ should hold A_{2,(2+3) mod 4} = A₂,₁ ✓ (matches slide 21c, row 2: A₂,₂ A₂,₃ A₂,₀ **A₂,₁**).\n\n**B₂,₁:** column 1 → shift up 1 step: row (2 − 1) mod 4 = **1** → ends at **P₁,₁**.\nCheck: P₁,₁ should hold B_{(1+1) mod 4, 1} = B₂,₁ ✓.\n\n**Communication per process** (block = n/√p × n/√p = n²/p words, √p = 4):\n- alignment: at most one (long-distance) move of the A block and one of the B block. In the textbook this costs about 2(t_s + t_w n²/p) on a torus with cut-through routing.\n- √p − 1 = **3 shifts**, each sending one A block left and one B block up.\n- total ≈ **2·4 = 8 block transfers** = 8·n²/16 = **n²/2 words** per process.\n\n**Example, n = 1024:** a block is 256 × 256 = 65 536 doubles = 512 KiB; each process sends ≈ 8 × 512 KiB = 4 MiB. The simple all-to-all algorithm moves about the same amount, but would need to store **2·4 = 8 blocks at once** instead of 2.\n\n**Computation per process:** 4 block products of 2·256³ flops ≈ 134 Mflop.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 20
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 21
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-019",
+      "front": "Compare the simple all-to-all algorithm and Cannon's algorithm for matrix-matrix multiplication.",
+      "back": "| | Simple algorithm | Cannon's algorithm |\n|---|---|---|\n| Initial data | Pᵢⱼ has Aᵢⱼ, Bᵢⱼ | same |\n| Communication | **all-to-all broadcast** of A blocks along rows, B blocks along columns, once at the start | **initial alignment** (A left by i, B up by j), then **√p − 1 single-step shifts** (A left, B up) |\n| Pattern | collective, within rows/columns | **nearest neighbour** on a torus (after alignment) |\n| Memory per process | **2√p blocks** = 2n²/√p words | **2 blocks** = 2n²/p words (+ C block) |\n| Total memory | Θ(n²√p): not memory-optimal | **Θ(n²): memory-optimal** |\n| Computation | √p block products (n³/p mult-adds) | same, interleaved with the shifts |\n| Overlap | computation only after all communication | the next shift can overlap with the current multiplication |\n\n**Communication time (textbook, hypercube/torus):**\n- simple: 2(t_s log √p + t_w (n²/p)(√p − 1))\n- Cannon: 2√p (t_s + t_w n²/p) (+ alignment)\nFor large blocks both are about **2t_w n²/√p**; Cannon pays more start-ups (√p vs log √p) but needs far less memory.\n\n**When does memory matter?** n = 16 384 doubles (2 GiB per matrix), p = 256: simple → 2·16·(2 GiB/256) = **256 MiB** per process for A and B; Cannon → **16 MiB**.\n\nBoth are **cost-optimal** for n³ work (as long as p = O(n²)).",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 18
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 19
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 20
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-020",
+      "front": "What is a system of linear equations, and what are the two steps to solve it (Ax = b)?",
+      "back": "**Problem:** n equations in n unknowns x₀ … x_{n−1}:\n\n  a₀,₀x₀ + a₀,₁x₁ + … + a₀,ₙ₋₁xₙ₋₁ = b₀\n  ⋮\n  aₙ₋₁,₀x₀ + … + aₙ₋₁,ₙ₋₁xₙ₋₁ = bₙ₋₁\n\nwritten as **Ax = b**, with A an n × n matrix (A[i,j] = aᵢⱼ), b an n × 1 vector and x the solution.\n\n> Slide 22 writes b = [b₀, b₁, …, bₙ]ᵀ; with indices 0…n−1 the last entry is b_{n−1}.\n\n**Two steps:**\n1. **Reduction to triangular form:** transform the system into an equivalent one, **Ux = y**, where U is **upper triangular with 1s on the diagonal**:\n   x₀ + u₀,₁x₁ + … + u₀,ₙ₋₁xₙ₋₁ = y₀\n   x₁ + … + u₁,ₙ₋₁xₙ₋₁ = y₁\n   ⋮\n   xₙ₋₁ = yₙ₋₁\n   The common method is **Gaussian elimination**: Θ(n³) work, the expensive part.\n2. **Back-substitution:** solve from the bottom up: xₙ₋₁ = yₙ₋₁, then xₙ₋₂, …: Θ(n²) work.\n\n**Consequence for parallelization:** since step 1 dominates (n³ vs n²), the **data distribution is chosen to suit the factorization** step, and back-substitution has to live with it.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 22
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 23
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-021",
+      "front": "Explain the serial Gaussian elimination algorithm: what do the division step and the elimination step do?",
+      "back": "```\nprocedure GAUSSIAN_ELIMINATION (A, b, y)\n  for k := 0 to n-1 do                     /* outer loop */\n    for j := k+1 to n-1 do\n      A[k,j] := A[k,j] / A[k,k]            /* division step */\n    y[k] := b[k] / A[k,k]\n    A[k,k] := 1\n    for i := k+1 to n-1 do\n      for j := k+1 to n-1 do\n        A[i,j] := A[i,j] - A[i,k] * A[k,j] /* elimination step */\n      b[i] := b[i] - A[i,k] * y[k]\n      A[i,k] := 0\n```\n\n**Iteration k:**\n- **Division step (normalization):** row k is divided by the **pivot A[k,k]**, so the diagonal element becomes 1. The right-hand side gives y[k].\n- **Elimination step:** for every row i below k, subtract **A[i,k] times the (normalized) row k**. This makes A[i,k] = 0, i.e. it eliminates xₖ from all later equations. b[i] is updated the same way.\n\nAfter the last iteration, A has been overwritten by the **unit upper-triangular U**, and y holds the new right-hand side: **Ux = y**.\n\n**Dependencies:** within iteration k, all updates A[i,j] (i, j > k) are **independent** → parallel. But iteration k+1 needs the results of iteration k (row k+1 must be fully updated before it can be normalized) → the **outer loop is sequential**.\n\n**Note:** the algorithm fails if a pivot A[k,k] is 0 (and is numerically unstable if it is tiny) → **partial pivoting**.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 24
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-022",
+      "front": "Exercise: perform Gaussian elimination (as in the slide algorithm) and back-substitution on: 2x + y − z = 8, −3x − y + 2z = −11, −2x + y + 2z = −3.",
+      "back": "A = [[2, 1, −1], [−3, −1, 2], [−2, 1, 2]], b = (8, −11, −3).\n\n**k = 0:** pivot 2. Divide row 0: (1, 0.5, −0.5), y₀ = 8/2 = **4**.\n- Row 1 (A[1,0] = −3): A[1,1] = −1 − (−3)(0.5) = 0.5; A[1,2] = 2 − (−3)(−0.5) = 0.5; b₁ = −11 − (−3)(4) = 1.\n- Row 2 (A[2,0] = −2): A[2,1] = 1 − (−2)(0.5) = 2; A[2,2] = 2 − (−2)(−0.5) = 1; b₂ = −3 − (−2)(4) = 5.\n\n**k = 1:** pivot 0.5. Row 1 → (0, 1, 1), y₁ = 1/0.5 = **2**.\n- Row 2 (A[2,1] = 2): A[2,2] = 1 − 2·1 = −1; b₂ = 5 − 2·2 = 1.\n\n**k = 2:** pivot −1. y₂ = 1/(−1) = **−1**.\n\n**Result Ux = y:**\n```\n| 1  0.5  -0.5 |       |  4 |\n| 0  1     1   | x  =  |  2 |\n| 0  0     1   |       | -1 |\n```\n\n**Back-substitution (bottom up):**\n- x₂ = −1\n- x₁ = 2 − 1·x₂ = 2 + 1 = **3**\n- x₀ = 4 − 0.5·x₁ + 0.5·x₂ = 4 − 1.5 − 0.5 = **2**\n\n**Solution: x = 2, y = 3, z = −1.** Check in equation 2: −6 − 3 − 2 = −11 ✓.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 24
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 46
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-023",
+      "front": "Gaussian elimination: what are the *active* and *inactive* parts of the matrix in iteration k, and how much work is done per iteration?",
+      "back": "**Figure (slide 25):** in iteration k\n- **Row k** is normalized: A[k,j] := A[k,j] / A[k,k] for j > k.\n- Every element (i,j) with i > k and j > k is updated: **A[i,j] := A[i,j] − A[i,k] × A[k,j]**. It needs the element A[i,k] from its own row (column k) and A[k,j] from the pivot row (row k).\n- The **active part** is the lower-right **(n−k−1) × (n−k−1)** submatrix (shaded), which is still being modified.\n- The **inactive part** (rows above k and columns left of k) is already finished: rows < k are final rows of U, and columns < k below the diagonal are 0.\n\n**Work:** the computation has **three nested loops**. In iteration k the algorithm performs about **(n−k)²** multiply-subtract operations. Summing over k = 1…n:\n  Σ (n−k)² ≈ Σ_{j=1}^{n} j² ≈ **n³/3** multiplication-subtraction pairs.\n\n**Example, n = 8:** iteration 0 updates 7 × 7 = 49 elements, iteration 3 updates 4 × 4 = 16, iteration 6 updates 1 × 1 = 1.\n\n**Why this matters for parallelism:** the active part **shrinks** with every iteration. With a **block** mapping, processes owning the top rows (or left columns) run out of work early and sit idle → **load imbalance**. This motivates **cyclic** mappings.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 25,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-024",
+      "front": "How many operations does serial Gaussian elimination need? Exercise: how long does n = 3000 take at 10 GFLOP/s?",
+      "back": "**Operation counts (slide 26):**\n- **≈ n²/2 divisions** (line 6, the division step): in iteration k there are n−k−1 divisions, Σ ≈ n²/2.\n- **≈ n³/3 − n²/2 subtractions and ≈ the same number of multiplications** (line 12, the elimination step).\n- **Sequential run time ≈ 2n³/3** (counting a multiplication and a subtraction as one operation each; the n² terms are negligible).\n\nSo W = **Θ(n³)**, with constant 2/3.\n\n**Exercise, n = 3000, 10 GFLOP/s:**\n- W ≈ 2/3 · 3000³ = 2/3 · 2.7·10¹⁰ = **1.8·10¹⁰ flops**\n- t ≈ 1.8·10¹⁰ / 10¹⁰ = **1.8 s**\n\n**Doubling n:** n = 6000 → W multiplies by 2³ = 8 → **14.4 s**. Back-substitution for n = 6000 needs only ≈ n²/2 ≈ 1.8·10⁷ multiply-subtracts, i.e. ~milliseconds. That is why the factorization is the part worth parallelizing.\n\n**Compare with matrix multiplication:** 2n³ flops, i.e. **3×** the work of Gaussian elimination for the same n.\n\nThe open question on the slide, *\"How is the Gaussian elimination performed in parallel?\"*, leads to the design choices: striping vs. checkerboarding, block vs. cyclic, p vs. n, pipelining.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 26
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-025",
+      "front": "Which design questions must be answered for parallel Gaussian elimination? Give a short answer to each.",
+      "back": "The slide lists the questions; the answers summarize the rest of the lecture:\n\n1. **Row/column striping (1-D) vs. checkerboarding (2-D)?**\n   1-D: each process owns whole rows; simple, but the pivot row must be broadcast to everyone (n words). 2-D: each process owns a block, communication per process is only ~n/√p words, and the division step can also be done partly in parallel → more scalable.\n2. **Block vs. cyclic striping?**\n   The active part shrinks, so with **block** mapping the processes owning the top rows go idle (load-imbalance overhead O(n³)). **Cyclic** mapping keeps all processes busy until the last p rows (overhead O(n²p)).\n3. **Number of processors: p < n, p = n, p > n?**\n   p = n: one row per process (1-D). p = n²: one element per process (2-D). p < n: several rows or a block per process, which is the realistic case.\n4. **Active processors?**\n   In iteration k only processes owning part of the active (n−k−1)² submatrix work. The mapping decides how many stay active.\n5. **Required steps?**\n   Per iteration: (a) **normalize** the pivot row (division), (b) **communicate** the pivot row (broadcast; in 2-D also the column A[i,k] along rows), (c) **eliminate** (local updates). With **pipelining** these steps of different iterations overlap.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 27
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 34
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-026",
+      "front": "Parallel Gaussian elimination with 1-D row partitioning, p = n (one row per process): describe the steps and derive the parallel run time. Is it cost-optimal?",
+      "back": "**Each process Pᵢ owns row i.** Iteration k:\n\n1. **Normalize row k** (on Pₖ only, serial): (n−k−1) divisions → time ≈ **(n−k)** (slide 28's figure).\n2. **One-to-all broadcast of the normalized row** (n−k−1 words) to all processes: on a hypercube **(t_s + t_w(n−k−1)) log n**.\n3. **Elimination:** each process i > k independently updates its own row: **(n−k−1)** multiplications and subtractions.\n\n**Total** (summing over k, as on the slide):\n\n  **T_P = 3/2·n(n−1) + t_s·n·log n + 1/2·t_w·n(n−1)·log n**\n\n(the computation adds up to 3/2·n(n−1): one division plus one multiply and one subtract per element of the row).\n\n**Cost-optimality:** cost = p·T_P = n · Θ(n² log n) = **Θ(n³ log n)**, but the serial work is W = Θ(n³). The t_w term n²·log n per process, coming from broadcasting a whole row in each of n iterations, makes it **not cost-optimal** (by a factor log n).\n\n**Another problem:** in iteration k only processes k…n−1 do useful work, and only Pₖ during the normalization. Iteration k+1 starts only after **all** of iteration k (computation **and** communication) is complete.\n\n**Fix:** **pipelining** (asynchronous communication between neighbours). In the textbook this gives T_P = Θ(n²) on n processes → cost Θ(n³) → **cost-optimal**.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 28
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 29,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-027",
+      "front": "Exercise: 1-D Gaussian elimination with p = n = 1024, t_s = 10 µs, t_w = 0.01 µs/word, 1 ns per arithmetic operation. Evaluate the slide's T_P formula. Which term dominates, and what is the efficiency?",
+      "back": "**Formula (slide 28):** T_P = 3/2·n(n−1) + t_s·n·log n + 1/2·t_w·n(n−1)·log n, with n = 1024, log n = 10.\n\n- **Computation:** 3/2 · 1024 · 1023 ≈ 1.571·10⁶ operations × 1 ns ≈ **1.57 ms**\n- **Start-ups:** t_s · n · log n = 10 µs · 1024 · 10 ≈ **102 ms**\n- **Word transfers:** 1/2 · 0.01 µs · 1024 · 1023 · 10 ≈ **52 ms**\n- **T_P ≈ 156 ms**\n\n**Serial time:** W ≈ 2n³/3 ≈ 7.16·10⁸ operations → **≈ 716 ms**.\n\n**Speedup** ≈ 716 / 156 ≈ **4.6** on **1024** processes → **efficiency ≈ 0.45 %**.\n\n**Interpretation:**\n- Communication (≈ 154 ms) is about **100× the computation** (1.6 ms). Each process does only O(n) arithmetic per iteration but takes part in a **log n-step broadcast every iteration**.\n- Asymptotically the **t_w term** (n² log n) is what breaks cost-optimality (slide 28); for this n the **t_s term** is even larger in absolute numbers.\n- This is why **pipelining** (no log-time broadcasts, neighbour communication overlapping with computation) and using **p ≪ n** processes with several rows each (cyclic mapping) are needed in practice.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 28
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-028",
+      "front": "Explain the figure of Gaussian elimination at k = 3 on an 8 × 8 matrix partitioned rowwise among eight processes.",
+      "back": "Each process P₀…P₇ owns one row. At iteration **k = 3**:\n\n**State before the iteration:** rows 0–2 are already finished (1 on the diagonal, 0s to the left). In rows 3–7 the first three columns are already 0.\n\n**(a) Computation on P₃ (the pivot row):**\n  (i) A[3,j] := A[3,j] / A[3,3] for 3 < j < 8 (the division step)\n  (ii) A[3,3] := 1\nOnly P₃ works; the other seven processes **wait**.\n\n**(b) Communication:** **one-to-all broadcast of row A[3,*]** (the elements (3,4)…(3,7)) from P₃ to all processes (in practice only P₄…P₇ need it).\n\n**(c) Computation on P₄…P₇ (elimination):**\n  (i) A[i,j] := A[i,j] − A[i,3] × A[3,j] for 3 < i < 8 and 3 < j < 8\n  (ii) A[i,3] := 0 for 3 < i < 8\nThe shaded active part is the 4 × 4 block (4,4)…(7,7) plus column 3 being zeroed.\n\n**Observations:**\n- P₀, P₁, P₂ are **idle for the rest of the algorithm**: their rows are finished. With one row per process that cannot be avoided; it is part of why the plain version is not cost-optimal.\n- The phases (a) → (b) → (c) run **one after the other**. In the non-pipelined version iteration 4 cannot start until (c) is done everywhere. That is what pipelining improves.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 29,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-029",
+      "front": "What is *pipelined* Gaussian elimination (1-D, p = n)? How does it differ from the synchronous version?",
+      "back": "**Synchronous version:** iteration k+1 starts only after **all** the computation and communication of iteration k is complete (a global broadcast of the pivot row, then everyone eliminates).\n\n**Pipelined version:** three kinds of steps, **performed asynchronously**:\n- **normalization** of a row,\n- **communication** (pass a row on to the next process),\n- **elimination** (subtract a received row from your own row).\n\n**Rules:**\n- **Processor Pₖ waits** until it has **received and eliminated all rows prior to k** (rows 0…k−1). Then its own row is ready: it **normalizes** it.\n- **Forwarding:** a row is passed **to the next processor** Pₖ₊₁ (neighbour-to-neighbour, no broadcast), as soon as it is received.\n- Every processor, when it receives row j: (1) forwards it to the next processor, (2) uses it to eliminate in its own row.\n\n**Effect (slides 31–32, 5 × 5 example):** different iterations overlap. For example, iteration k = 1 already starts (e) while iteration k = 0 is still eliminating in the lower rows, and k = 0 only ends in (g). Like a pipeline, the rows \"flow\" down the chain of processes.\n\n**Why it is better (textbook analysis):** each of the Θ(n) pipeline stages starts a constant number of steps after the previous one, and each step costs O(n) (one row). Total **T_P = Θ(n²)** on n processes → cost **Θ(n³) = cost-optimal**, and communication is only between neighbours (works well on a linear array/ring).",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 30
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 31,
+          "show": true
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 32
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-030",
+      "front": "Walk through the pipelined Gaussian elimination figure (5 × 5 matrix, one row per process): what happens in steps (a)–(h)?",
+      "back": "5 processes P₀…P₄, each owning one row. Rows are passed **only to the next process**, and every process works as soon as its data is there:\n\n- **(a) Iteration k = 0 starts:** P₀ normalizes row 0 (shaded); it becomes 1, (0,1)…(0,4).\n- **(b)** P₀ sends row 0 to **P₁** (dotted arrows = communication for k = 0).\n- **(c)** P₁ **forwards** row 0 to P₂ (first forward, then compute).\n- **(d)** P₁ **eliminates** with row 0 (row 1 shaded), while P₂ forwards row 0 to P₃.\n- **(e) Iteration k = 1 starts:** P₁ has eliminated all rows before it, so it **normalizes its own row 1** (dark box), even though row 0 has not yet reached P₄. At the same time P₂ eliminates with row 0 and P₃ forwards row 0 to P₄.\n- **(f)** P₁ sends row 1 to P₂ (solid arrows = communication for k = 1); P₃ eliminates with row 0.\n- **(g) Iteration k = 0 ends:** the last process P₄ eliminates with row 0, while P₂ already forwards row 1 to P₃. Iterations 0 and 1 have **overlapped** in time.\n- **(h)** P₂ eliminates with row 1 (dark box); P₃ forwards row 1 to P₄. Slide 32 continues: (i) iteration k = 2 starts when P₂ normalizes row 2, … (p) iteration k = 4.\n\n**Key points:**\n- **P_k starts iteration k as soon as it has received and eliminated rows 0…k−1**; there is no global synchronization.\n- At any time **several iterations are active** in different parts of the chain, like a pipeline.\n- Communication is **neighbour-to-neighbour** (fits a linear array/ring), each row travels n−k hops in total, but these hops overlap with computation.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 31,
+          "show": true
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 32
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-031",
+      "front": "Pipelined Gaussian elimination: why can it be problematic on shared-memory systems? How could you make it safe?",
+      "back": "**Slide 33:**\n- **Pipelined operation:** a new step starts **as soon as a row is finished**; we do not wait until all rows of an iteration are finished.\n- **Problem on shared memory:** we must make sure that **a row is not updated by two threads in parallel** → **race conditions**.\n\n**Why a race appears:** on shared memory there is no \"message\" that arrives. A thread must *know* that row k is completely normalized before it reads A[k,j], and that it is not still being modified by iteration k−1. If thread T₅ eliminates with row 3 while T₃ is still dividing row 3, T₅ reads a **mix of old and new values**. Also, without care two threads could update the same row in different iterations at the same time.\n\n**Ways to make it safe** *(beyond the slides; uses the F3 Pthreads tools)*:\n- **Per-row \"ready\" flags** + a condition variable: the thread that owns row k sets ready[k] after normalizing it; others wait:\n```c\npthread_mutex_lock(&m);\nwhile (ready[k] == 0)\n    pthread_cond_wait(&cv, &m);\npthread_mutex_unlock(&m);\n/* now row k may be read */\n```\n- **Ownership:** only the owner thread of a row ever writes it (owner-computes), so writes never conflict; only *reads* of the pivot row need synchronization.\n- Simplest, but not pipelined: a **barrier after each iteration** (synchronous version), easy but every thread waits for the slowest.\n\nNote also **memory consistency** (F7): the flag write must not become visible before the row data, which needs proper synchronization (mutex/atomics), not a plain `volatile int`.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 33
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-032",
+      "front": "Gaussian elimination with p < n and a **block** 1-D mapping: why is there load imbalance? Compare with the cyclic mapping using the k = 3 figure.",
+      "back": "**Block striping with p < n:** each process gets **n/p consecutive rows**. In iteration k only the rows > k are active, so processes owning **only rows ≤ k have nothing left to do**, while the processes owning the bottom rows still have full work.\n\n**Figure (slide 35):** 8 × 8 matrix on 4 processes, iteration **k = 3** (active part shaded):\n\n| | Block: rows | active elements | Cyclic: rows | active elements |\n|---|---|---|---|---|\n| P₀ | 0, 1 | 0 | 0, 4 | row 4: 5 |\n| P₁ | 2, 3 | row 3 (pivot): 5 | 1, 5 | row 5: 5 |\n| P₂ | 4, 5 | 10 | 2, 6 | row 6: 5 |\n| P₃ | 6, 7 | 10 | 3, 7 | rows 3 + 7: 10 |\n\n(Each active row has the 5 elements (i,3)…(i,7).)\n\n- **Block:** max load 10, P₀ completely idle. Since the slowest process decides the time, the **efficiency suffers**, and it gets worse with every iteration: in the end only P₃ works.\n- **Cyclic:** loads are 5, 5, 5, 10. Every process keeps active rows until the very end.\n\n**Cumulative load-imbalance overhead (slide 36):**\n- block mapping: **O(n³)**, since a constant fraction of the work is done while most processes are idle.\n- cyclic mapping: **O(n²p)**, because the imbalance in each iteration is at most one row (n words) per process, i.e. O(np) per iteration, times n iterations. \"Other than processing of the last p rows, there is no load imbalance.\"\n\n> Slide 36 is titled \"Block 1D with p < n\", but its content is about the **cyclic** 1-D mapping that fixes the block mapping's problem.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 34
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 35,
+          "show": true
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 36
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-033",
+      "front": "Parallel Gaussian elimination with a 2-D mapping (n × n mesh, one element per process): describe the steps. Why is it not cost-optimal without pipelining?",
+      "back": "**Setup:** the n × n matrix A is mapped onto an **n × n mesh** of processes; P_{i,j} owns A[i,j].\n\nEach update A[i,j] := A[i,j] − A[i,k]·A[k,j] is a **scaled rank-one update** (the outer product of column k and row k, scaled by the pivot). Iteration k (slide 39, 8 × 8 example at k = 3):\n\n**(a) Rowwise broadcast of A[i,k]** for k < i < n: each element of column k is sent along its process row, since every P_{i,j} needs the multiplier A[i,k] from its own row. *(The figure says \"(k−1) < i < n\", which also includes the pivot row k itself, which needs A[k,k] for the division.)*\n**(b) Division step:** A[k,j] := A[k,j]/A[k,k] for k < j < n, done **in parallel** by the processes of row k (each divides its own element).\n**(c) Columnwise broadcast of A[k,j]** for k < j < n: the normalized pivot row is sent down each process column, since every P_{i,j} needs A[k,j].\n**(d) Elimination:** A[i,j] := A[i,j] − A[i,k] × A[k,j] for k < i < n and k < j < n: one operation per process, all in parallel.\n\n**Run time (non-pipelined):** each iteration needs **two broadcasts**, each taking **log n** time (on a mesh/hypercube), plus O(1) computation. Over n iterations: **T_P = Θ(n log n)**.\n\n**Cost:** p · T_P = n² · Θ(n log n) = **Θ(n³ log n)** > W = Θ(n³) → **not cost-optimal**.\n\n**Fix:** pipeline the broadcasts (next card): T_P = Θ(n), cost Θ(n³), cost-optimal.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 37
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 39,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-034",
+      "front": "2-D Gaussian elimination with pipelining: how do the 'fronts' work?",
+      "back": "**Pipelining in two dimensions (slide 40):**\n1. The **pivot value** is pipelined **along the row** (from neighbour to neighbour, instead of a log-time broadcast).\n2. Then the **scaled pivot row** is pipelined **down** the columns.\n\n**Rule:** processor P_{i,j} (not on the pivot row) performs the elimination step **A[i,j] := A[i,j] − A[i,k]·A[k,j] as soon as A[i,k] and A[k,j] are available**, i.e. when both values have arrived through the pipeline. It does not wait for a global signal.\n\n**Fronts:** the computation and communication of one iteration move through the mesh **from the top-left to the bottom-right as a \"front\"** (a diagonal wave). After the front of iteration k has passed a process, that process is **free to work on iteration k+1**. Therefore **several fronts, belonging to different iterations, are active at the same time** (slides 41–42, 5 × 5 example: communication for k = 0, 1 and 2 overlap, shown with different line styles).\n\n**Analogy:** a stadium wave. Each person stands up as soon as their neighbour does; a second wave can start before the first has gone around.\n\n**Run time (textbook):** a front needs Θ(n) steps to cross the mesh, and a new front can start a constant number of steps after the previous one. With n iterations: **T_P = Θ(n)** on n² processes → cost **Θ(n³) → cost-optimal**. Each step uses only **nearest-neighbour** communication, which fits a mesh perfectly.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 40
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 41,
+          "show": true
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 42
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-035",
+      "front": "Checkerboard partitioning with p < n² (an m × m mesh of blocks): what changes? Why is the 2-D block mapping with pipelining only 1/3 efficient?",
+      "back": "**Checkerboard partitioning (slide 38):** use an **m × m mesh** (p = m²) with an **(n/m) × (n/m)** block of elements on each process. Same approach as with one element per process, but:\n- the **division step is also done (partly) in parallel**: each process of the pivot row normalizes its part of row k;\n- communication is in chunks of **n/√p words** along rows and columns (slide 43/44: rowwise broadcast of A[i,k] for i = k…n−1, columnwise broadcast of A[k,j] for j = k+1…n−1);\n- pipelining works as before, along both dimensions.\n\n**Analysis (slide 43):**\n- A process with a **completely active block** performs **n²/p multiplications and subtractions** per iteration and communicates **n/√p words** along its row and its column.\n- For **n ≫ p** the computation dominates the communication.\n- Total parallel time ≈ **(2n²/p) × n = 2n³/p**, since there are n iterations and the busiest process does 2n²/p operations in each.\n- Cost p·T_P = **2n³**, which is **three times** the serial operation count **2n³/3**. So efficiency ≤ 1/3.\n\n**Why 1/3?** With a **block** 2-D mapping, the processes owning the top/left blocks become idle as the active part shrinks, but the bottom-right process works in *every* iteration at full load. On average the active part is only about 1/3 of the matrix (Σ(n−k)² ≈ n³/3 vs n·n² = n³).\n\n**Fix (textbook):** a **cyclic (or block-cyclic) 2-D mapping**, so that every process keeps a share of the active part until the end. That makes the algorithm cost-optimal again.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 38
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 43
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 44,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-036",
+      "front": "Compare the parallel Gaussian elimination variants: parallel time, cost and cost-optimality.",
+      "back": "W = Θ(n³) (≈ 2n³/3). A variant is **cost-optimal** if p·T_P = Θ(n³).\n\n| Variant | p | T_P | Cost p·T_P | Cost-optimal? |\n|---|---|---|---|---|\n| 1-D rows, broadcast per iteration (slide 28) | n | Θ(n² log n) (t_w term ½t_w n(n−1) log n) | Θ(n³ log n) | **no** |\n| 1-D rows, **pipelined** | n | Θ(n²) | Θ(n³) | **yes** |\n| 1-D **block**, p < n, pipelined | p | dominated by load imbalance, overhead O(n³) | — | **no** (efficiency drops) |\n| 1-D **cyclic**, p < n, pipelined | p | ≈ 2n³/(3p) + O(n²) (imbalance, comm.) | Θ(n³) + O(n²p) | **yes** (for n ≫ p) |\n| 2-D, one element per process, two broadcasts per iteration (slide 37) | n² | Θ(n log n) | Θ(n³ log n) | **no** |\n| 2-D, **pipelined** (fronts) | n² | Θ(n) | Θ(n³) | **yes** |\n| 2-D **block**, p < n², pipelined (slide 43) | p | 2n³/p | 2n³ = **3 × W** | efficiency ≤ **1/3** |\n| 2-D **cyclic**, p < n², pipelined | p | ≈ 2n³/(3p) + comm. | Θ(n³) | **yes** |\n\n*(The slides give the 1-D p = n formula, the \"log n per broadcast\" argument for 2-D and the 2n³/p result; the pipelined and cyclic rows come from the textbook's analysis.)*\n\n**Two lessons:**\n1. **Pipelining** removes the log factor of the broadcasts, since a row/column is passed on neighbour-to-neighbour and iterations overlap.\n2. **Cyclic mappings** remove the idle time caused by the shrinking active part.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 28
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 36
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 37
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 43
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-037",
+      "front": "What is partial pivoting, and why is it needed? Exercise: which row is the pivot in column 0 for A = [[0, 2, 1], [3, 1, 2], [6, 4, 1]]?",
+      "back": "**Problem:** the basic Gaussian elimination **fails if a diagonal element (pivot) A[k,k] is zero**: the division step divides by 0. Even a *very small* pivot is bad, because dividing by it gives huge multipliers that amplify rounding errors (numerically unstable).\n\n**Partial pivoting:** in iteration k, **select the row (from k downwards) that has the largest element (in absolute value) in column k, and exchange it with row k**. Then divide. All multipliers are then |A[i,k]/A[k,k]| ≤ 1, which keeps the errors small. (The same row exchange must be applied to b.)\n\n**Exercise:** column 0 contains 0, 3, 6. The largest |value| is **6 in row 2** → **swap rows 0 and 2**:\n```\n| 6 4 1 |\n| 3 1 2 |\n| 0 2 1 |\n```\nNow divide row 0 by 6 and eliminate: row 1 −= 3·(row 0 normalized) → (0, 1 − 3·4/6, 2 − 3·1/6) = (0, −1, 1.5); row 2 already has a 0. Without pivoting, the original A[0,0] = 0 would have caused a division by zero.\n\n**Effect on parallel algorithms** (the slide's questions; the answers are *beyond the slides*):\n- **1-D row partitioning:** column k is spread over all processes, so finding the maximum needs a **global reduction (max-loc)** in every iteration, plus a row swap between two processes → extra communication and synchronization.\n- **1-D column partitioning:** column k is on **one process**, so the pivot search is **local**; that process just broadcasts the pivot index with the column, and every process swaps the two rows in its own columns.\n- **Pipelining:** the pivot can only be chosen once *all* of column k is updated, which **interferes with pipelining** (a process cannot start iteration k early), especially in row-partitioned and 2-D versions.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 45
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-038",
+      "front": "Describe the back-substitution algorithm, and solve Ux = y for U = [[1, 2, −1], [0, 1, 3], [0, 0, 1]], y = (2, 11, 3).",
+      "back": "**Back-substitution** is the second stage of solving Ax = b: the unit upper-triangular **U** (from Gaussian elimination) is used to find x, from the **last** equation upwards.\n\n```\nprocedure BACK_SUBSTITUTION (U, x, y)\n  for k := n-1 downto 0 do          /* main loop */\n    x[k] := y[k]\n    for i := k-1 downto 0 do\n      y[i] := y[i] - x[k] * U[i,k]\nend\n```\nOnce x[k] is known, its contribution x[k]·U[i,k] is subtracted from all equations i above it (a column-oriented update).\n\n**Exercise:** U = [[1,2,−1],[0,1,3],[0,0,1]], y = (2, 11, 3).\n- k = 2: **x₂ = 3**. Update y₁ = 11 − 3·3 = 2; y₀ = 2 − 3·(−1) = 5.\n- k = 1: **x₁ = 2**. Update y₀ = 5 − 2·2 = 1.\n- k = 0: **x₀ = 1**.\n\n**x = (1, 2, 3).** Check row 0: 1 + 2·2 − 3 = 2 ✓; row 1: 2 + 3·3 = 11 ✓.\n\n**Work:** the inner loop runs k times for each k, i.e. **≈ n²/2 multiplications and subtractions**: Θ(n²), much less than the Θ(n³) of the elimination.\n\n**Dependencies:** x[k] can only be computed when all x[j] for j > k are known. The outer loop is sequential, but the inner loop (updating all y[i] above) is parallel.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 46
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 47
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-039",
+      "front": "How is back-substitution parallelized? What is its parallel run time, and why do we not optimize the data distribution for it?",
+      "back": "**Slide 47:**\n- Back-substitution performs only **≈ n²/2 multiplications and subtractions**.\n- Since this part is **asymptotically cheaper** (n² vs n³), **optimize the data distribution for the factorization part** (Gaussian elimination) and reuse it here. Redistributing the matrix just for back-substitution would cost Θ(n²) communication, as much as the whole computation.\n\n**Parallel version:** assume a **row-wise block 1-D mapping** of the n × n matrix U with the vector y **distributed uniformly** (each process has n/p rows and their y entries).\n- The **value of the variable solved in each step (x[k]) can be pipelined back** to the processes owning the rows above.\n- Each process, on receiving x[k], updates its own y[i] (i < k): y[i] −= x[k]·U[i,k], i.e. Θ(n/p) work for its n/p rows, and forwards x[k].\n- **Each pipeline step requires a constant amount of time for communication** (one value) **and Θ(n/p) time for computation**.\n- With n steps: **parallel run time Θ(n²/p)**.\n\n**Is it efficient?** Cost p·Θ(n²/p) = Θ(n²) = W → cost-optimal in the asymptotic sense. But since the work is so small, the absolute time matters little compared with the Θ(n³/p) of the factorization.\n\n**Example:** n = 4000, p = 16: the elimination is about 2/3·4000³/16 ≈ 2.7·10⁹ operations per process, back-substitution about 4000²/2/16 ≈ 5·10⁵. That is roughly 0.02 % of the time, so it is not worth tuning the layout for it.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 47
+        }
+      ]
+    },
+    {
+      "id": "mpp-f6-040",
+      "front": "Summary: give the serial work and the main parallel formulations for matrix-vector multiplication, matrix-matrix multiplication and Gaussian elimination.",
+      "back": "| Problem | Serial work | Parallel formulations in the lecture |\n|---|---|---|\n| Matrix-vector (n × n) | **n²** | 1-D rows (+ all-gather of the result); 1-D columns (+ reduction); shared memory (no data distribution, barrier); 2-D with p = n² (align, column broadcast, row reduction) |\n| Matrix-matrix (n × n) | **O(n³)**, 2n³ flops | block view with q³ block products; simple: all-to-all broadcast of A blocks in rows and B blocks in columns (memory √p×); **Cannon**: align, then √p rounds of multiply + shift (memory-optimal) |\n| Gaussian elimination | **≈ 2n³/3** (n²/2 div., n³/3 mul+sub) | 1-D p = n (broadcast pivot row; not cost-optimal); pipelined 1-D; block vs **cyclic** 1-D for p < n; 2-D (two broadcasts per iteration); pipelined 2-D (fronts); block 2-D with p < n (≤ 1/3 efficiency) |\n| Back-substitution | **≈ n²/2** | pipelined, row-wise block 1-D: Θ(n²/p) |\n\n**Recurring themes:**\n- **Data decomposition** with block / cyclic / block-cyclic, 1-D / 2-D partitionings.\n- **2-D partitionings** reduce communication per process (n/√p instead of n words) and allow more processes.\n- **Shrinking active parts** → use **cyclic** mappings for load balance.\n- **Pipelining** turns log-time broadcasts into neighbour communication and overlaps iterations, which is the key to cost-optimality for Gaussian elimination.\n- **Memory**: Cannon's algorithm rotates blocks instead of replicating them.",
+      "sources": [
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 2
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 17
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 26
+        },
+        {
+          "doc": "MPP-F6-DENSE",
+          "page": 47
+        }
+      ]
+    }
+  ]
+}

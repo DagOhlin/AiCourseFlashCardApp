@@ -26,6 +26,8 @@
     { "id": "MPP-F3-THREADS", "kind": "lecture", "short": "F3 Threads", "title": "F3 – Threads Programming (Ch. 3 and 6)", "file": "multiprocessor/lectures/F3_Chap3_Threads_programming.pdf" },
     { "id": "MPP-F3-PTHREADS", "kind": "lecture", "short": "F3 Pthreads", "title": "F3 – Thread Programming with Pthreads (Ch. 6)", "file": "multiprocessor/lectures/F3_Chap6_ThreadProg_pthreads.pdf" },
     { "id": "MPP-F4-PERF", "kind": "lecture", "short": "F4 Performance", "title": "F4 – Performance Analysis of Parallel Programs (Ch. 4)", "file": "multiprocessor/lectures/F4_Chap4_PerfAnalysis.pdf" },
-    { "id": "MPP-F5-DESIGN", "kind": "lecture", "short": "F5 Algorithm design", "title": "F5 – Principles of Parallel Algorithm Design", "file": "multiprocessor/lectures/F5_Principles_of_Parallel_Algorithm_Design.pdf" }
+    { "id": "MPP-F5-DESIGN", "kind": "lecture", "short": "F5 Algorithm design", "title": "F5 – Principles of Parallel Algorithm Design", "file": "multiprocessor/lectures/F5_Principles_of_Parallel_Algorithm_Design.pdf" },
+    { "id": "MPP-F6-DENSE", "kind": "lecture", "short": "F6 Dense matrix", "title": "F6 – Dense Matrix Algorithms (Ch. 8)", "file": "multiprocessor/lectures/F6_Chap8_Dense_Matrix_Algorithms.pdf" },
+    { "id": "MPP-F7-ARCH2", "kind": "lecture", "short": "F7 Architecture II", "title": "F7 – Parallel Computer Architecture, part 2 (Ch. 2)", "file": "multiprocessor/lectures/F7_Chap2_parallel_computer_architecture_II.pdf" }
   ]
 }

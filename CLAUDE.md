@@ -46,7 +46,7 @@ The teacher hands out PDFs with **4 slides per page** (`*_4p.pdf`).
 
 - `GET /api/state` must return no `errors`, and the deck must have the expected card count.
 - Render every card with `window.renderMarkdown` in the page and check that no raw `**`, backticks or `|---` leak outside code blocks (`void **` inside code is a false positive).
-- Check that every `page` is ≤ the PDF's page count, and spot-check that the `show` pages are the right slides (e.g. pdf.js `getTextContent` of the page title).
+- Check that every `page` is ≤ the PDF's page count, and spot-check that the `show` pages are the right slides (e.g. pdf.js `getTextContent` of the page title). In the page: `await import('/vendor/pdfjs/pdf.min.mjs')`, PDFs are served at `/files/<file>`, and `/api/state` returns `materials` as an object keyed by doc id. Image-only slides return no text; check those by eye.
 - The browser pane is often hidden: pdf.js page *rendering* can stall there, but DOM/JS checks still work. Set a desktop viewport (≥1001 px) to test auto-open, and reset it afterwards.
 
 ## Log
@@ -56,3 +56,4 @@ Newest last. One or two lines per entry: what was done, and what's next.
 - 2026-11-06: added the `mpp` course, the split tool, the `show` auto-open feature, and decks F1 (41 cards), F2 (47), F3 (49). Next: F4 when its slides arrive (week 46: performance analysis, R&R Chap 4; F5 principles for parallel algorithm design).
 - 2026-11-06: Docker + Cloudflare tunnel setup (`compose.yaml`, `Dockerfile`, `.env.example`, `data/.gitkeep`), new `start.py` flags `--host`, `--share-port`, `--public-url`, env `SHARE_KEY`, `Secure` cookie over HTTPS. Tested locally with a dummy token; not yet run against a real tunnel.
 - 2026-11-12: split F4 (39 slides) and F5 (55 slides), added `MPP-F4-PERF` and `MPP-F5-DESIGN`, decks F4 (41 cards, performance analysis) and F5 (51 cards, parallel algorithm design). Slide errors flagged in cards: F4 s9 SPEC name, F5 s13/14 missing 9834, F5 s29 D indices. Next: F6 when its slides arrive (data decomposition, per F5 slide 24).
+- 2026-11-16: split F6 (47 slides, Dense Matrix Algorithms Ch. 8) and F7 (62 slides, Architecture part 2: coherence, consistency, interconnects), added `MPP-F6-DENSE` and `MPP-F7-ARCH2`, decks F6 (40 cards) and F7 (54 cards). Slide issues flagged in cards: F6 s15 reduction "along the columns" (it is within each process row), s36 title says block but content is cyclic, s7 n−1 vs m−1; F7 s28 "didn't even get the message", s42 question marks vs s55 table, s55 Omega cost p/2 vs s44 p log p, s62 E-cube captions (010→110) don't match the arrows (010→011→111). Next: F8 when its slides arrive.

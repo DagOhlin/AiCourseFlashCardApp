@@ -1,0 +1,771 @@
+{
+  "id": "mpp-f7",
+  "course": "mpp",
+  "name": "F7 · Parallel Computer Architecture II",
+  "description": "UMA/NUMA, cache coherence (invalidate/update, snoopy, directory, false sharing), memory consistency (sequential consistency, TSO/PC, PSO, weak ordering), interconnection networks (bus, crossbar, Omega, meshes, hypercubes, trees, metrics), communication cost and routing",
+  "group": "Lectures",
+  "order": 7,
+  "cards": [
+    {
+      "id": "mpp-f7-001",
+      "front": "What are the two primary forms of data exchange between parallel tasks, and what are the matching platforms called?",
+      "back": "**1. Accessing a shared data space.** Tasks read and write variables in a common address space. Platforms that provide this are called **shared-address-space machines** or **multiprocessors** (e.g. a multicore CPU, a multi-socket server).\n- Programmed with **threads** (Pthreads, OpenMP, C++/Java threads).\n- Communication is **implicit**: a write by one thread can be read by another. Synchronization (mutexes, barriers) is needed to coordinate it.\n\n**2. Exchanging messages.** Each task has its **own private address space**; data moves only through explicit **send/receive** operations. Platforms that support this are called **message-passing platforms** or **multicomputers** (e.g. a cluster of nodes connected by a network).\n- Programmed with **MPI** (or sockets etc.).\n- Communication is **explicit**: the programmer decides what is sent where and when.\n\n**Example, summing an array on 4 workers:**\n- shared memory: each thread adds a quarter of the array into a private sum, then adds it to a shared `total` under a mutex;\n- message passing: each process sums its own local quarter, then `MPI_Reduce` sends the partial sums to rank 0.\n\n**Note:** the two can emulate each other. Message passing is easy to implement on shared memory (a send = copy into a buffer); a shared address space over distributed memory is possible but costly (distributed shared memory).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 3
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-002",
+      "front": "What is a shared-address-space platform? Explain UMA vs. NUMA using the two figures on slide 4.",
+      "back": "**Shared-address-space platform:** the memory is **accessible to all processors**. Processors interact by **modifying data objects stored in the shared address space**, which means they **need synchronization**.\n\n**UMA (uniform memory access):** the **access time to any memory word is the same** for every processor.\n- Left figure: several processors, each with one or more levels of cache, connected by a **bus** to **one main memory** (and an I/O system). Typical of a single-socket multicore or a classic SMP (symmetric multiprocessor).\n\n**NUMA (non-uniform memory access):** otherwise. Memory is **physically distributed**: each node has a processor + cache, its **own memory**, a **directory** and I/O, and the nodes are connected by an **interconnection network** (right figure). Accessing the local memory is fast; accessing another node's memory goes over the network and is slower.\n- Typical of multi-socket servers (each socket has its own memory controller) and large shared-memory machines.\n\n**Example numbers (typical, not from the slides):** local DRAM access ≈ 80–100 ns, remote socket ≈ 130–200 ns, i.e. a NUMA factor of about 1.5–2×.\n\n**Important:** in both cases there is a **single address space**: any processor can access any address with an ordinary load/store. NUMA only changes the **cost**, not what is possible. (Caches are not counted when deciding UMA vs NUMA; otherwise every cached machine would be \"NUMA\".)",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 4,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-003",
+      "front": "Why is the distinction between UMA and NUMA important for algorithm design and programming? What is a non-cache-coherent shared-address-space machine?",
+      "back": "**Programming is easier** on shared-address-space platforms, since **reads and writes are implicitly visible** to other processors: no explicit messages. **However**, read-write access to shared data must still be **coordinated** (mutexes, barriers; see the threads lectures).\n\n**UMA vs NUMA matters for algorithm design:**\n- **NUMA machines require locality** from the algorithms to perform well. Data should be placed in the memory of the node whose processor uses it most, and the algorithm should mainly work on local data.\n- **Example:** a parallel loop over a big array on a 2-socket NUMA server. If one thread initializes the whole array, all pages end up in socket 0's memory (\"first touch\") and the threads on socket 1 access everything remotely → slower, and socket 0's memory controller becomes a bottleneck. Fix: let each thread initialize the part it later computes on.\n- On UMA such placement does not matter (only cache locality does).\n\n**Caches:** caches in such machines require **coordinated access to multiple copies** of the same data. This leads to the **cache coherence problem**, which the hardware solves with a coherence protocol.\n\n**Non-cache-coherent shared-address-space machines:** a **weaker model** that provides an **address map** (any processor can address all memory), **but not coordinated access**: hardware does not keep cached copies consistent. Software must explicitly flush/invalidate caches or avoid caching shared data. Cheaper and more scalable hardware, but much harder to program.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 5
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-004",
+      "front": "What is the cache (memory) coherence problem in multiprocessors, and what guarantee must the hardware provide?",
+      "back": "**Situation:** a **multiprocessor with a local cache for each processor**.\n\n**Memory coherency problem:** the **same memory block can be located in different local caches at the same time**. **After a modification**, the local caches and the main memory **may contain different, inconsistent values** for the same memory location.\n\n**Why extra hardware is needed:** interconnects only provide basic mechanisms for **data transfer**. For shared-address-space machines, **additional hardware is required to coordinate access to data that might have multiple copies** in the network (in caches, in memory).\n\n**Guarantee:** the underlying technique must give some guarantee on the **semantics** of the memory. This guarantee is generally one of **serializability**: there exists **some serial order of instruction execution that corresponds to the parallel schedule**. So the parallel execution must behave *as if* the memory operations happened one at a time in some order.\n\n**Example:** x = 1 is in the caches of P0 and P1. P0 executes x = 3 in its cache. If nothing happens, P1 keeps reading x = 1 forever. No serial order of \"P0 writes 3\" and \"P1 reads x\" can explain P1 reading 1 *after* the write has finished → not serializable. The hardware must **invalidate** or **update** P1's copy.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 6
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 7
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-005",
+      "front": "Walk through the cache coherence example: P₁, P₂, P₃ with caches C₁–C₃, variable u = 5 in memory. What goes wrong at t₄?",
+      "back": "**Bus-based SMP**, processors Pᵢ with local caches Cᵢ (i = 1, 2, 3); variable **u in memory M has value 5**.\n\n| Time | Action | State |\n|---|---|---|\n| t₁ | P₁ reads u | block with u loaded into **C₁** (u = 5) |\n| t₂ | P₃ reads u | block with u loaded into **C₃** (u = 5) |\n| t₃ | P₃ writes 7 to u | value changed **locally in C₃** only (u = 7 in C₃) |\n| t₄ | P₂ reads u | block loaded into **C₂** from memory → **u == 5!** |\n\n**What goes wrong:** P₃ already wrote 7, but P₂ reads the **old value 5**, since with a **write-back** cache the new value is still only in C₃, and memory still has 5. P₁ would also read the stale 5 from C₁.\n\n**Would write-through fix it?** *(beyond the slides)* With write-through, memory gets u = 7 at t₃, so **P₂ would read 7** ✓, but **P₁ still has 5 in C₁** and reads that stale copy ✗. So write-through alone is not enough: the other copies must be **invalidated or updated** → a **cache coherence protocol** is needed.\n\n**With a write-invalidate snoopy protocol:** at t₃ P₃ broadcasts an invalidation; C₁'s copy becomes invalid. At t₄ P₂'s read miss is seen by C₃, which supplies the dirty value 7 (and writes it back). Both P₁ (on its next read) and P₂ then see 7 ✓.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 8
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-006",
+      "front": "How is a coherent memory system defined informally? Why is 'the last value written' tricky, and what is used as the measure of time?",
+      "back": "**Coherency of memory** describes the behaviour of **read and write accesses to the same memory location from several processors**.\n\n**Informal definition:** a memory system is **coherent** if, **for each memory location, a read access returns the last value written**.\n\n**The problem:** which value is \"the **last value written**\" in a multiprocessor? **Processors may write at the same time** to a memory location, and \"time\" differs between processors (no global clock; signals take time to travel).\n\n**Clarifying the notion:**\n- The **measure of time** is **not the absolute (physical) time** of a read or write, but the **position of the operation in program order**.\n- **Without local caches** the memory system is coherent automatically: the main memory **sequentializes the memory accesses to each memory location**, and the memory accesses are done in program order (**write sequentialization**).\n\n**Example:** P₁ writes x = 1 and P₂ writes x = 2 \"at the same time\". Coherence does **not** say which one must win. It says (1) all processors must agree on **one order** of the two writes, and (2) after both are done, everyone reads the same final value. If P₃ sees 1 then 2, P₄ must not see 2 then 1.\n\nSo coherence = per-location agreement, exactly what a single memory without caches gives \"for free\".",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 9
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-007",
+      "front": "State the three conditions for a coherent memory system.",
+      "back": "A memory system is **coherent** if:\n\n**1. Program order is maintained for each processor.**\nIf processor P writes to location x at time t₁ and reads x at time t₂ > t₁, and **no other processor writes x** between t₁ and t₂, then P reads **the value it wrote** at t₁.\n*Example:* P: x = 5; … ; r = x → r must be 5 (unless someone else wrote x in between).\n\n**2. Writes become visible to others (after some time).**\nIf P₁ writes x at time t₁ and P₂ reads x at time t₂, no other processor writes x in between, and **the interval t₂ − t₁ is long enough**, then P₂ reads the value written by P₁. (\"After a certain amount of time the new value is visible.\")\n*Example:* P₁: flag = 1. P₂ may still read 0 right after, but must eventually see 1. A cache that never notices the write violates this.\n\n**3. Write serialization.**\nIf two processors write to the same location x, the writes are **serialized**: **all processors see the write operations in the same order** (global write serialization).\n*Example:* P₁: x = 1, P₂: x = 2. If P₃ reads 1 then 2, then no processor P₄ may read 2 then 1. Final value is the same everywhere.\n\n**Note:** coherence says **nothing about when** a write becomes visible (only \"eventually\", condition 2), and nothing about the order of accesses to **different** locations. That is the job of the **memory consistency model**.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 10
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 21
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-008",
+      "front": "Exercise: which coherence condition (1 program order, 2 visibility, 3 write serialization) is violated in each case? (a) P₁ writes x = 4, then reads x and gets the old value 0; nobody else wrote x. (b) P₁ writes x = 1, P₂ writes x = 2; P₃ reads 1 then 2, while P₄ reads 2 then 1. (c) P₁ sets done = 1; P₂ spins on done forever, always reading 0.",
+      "back": "**(a) Condition 1, program order.** A processor must read its **own last write** if no one else wrote the location in between. Reading 0 after writing 4 means the processor's own operations were not kept in program order (e.g. a read served from a stale copy while the write was pending somewhere else).\n\n**(b) Condition 3, write serialization.** All processors must see the writes to the **same location** in the **same order**. P₃ sees 1 → 2, but P₄ sees 2 → 1, so there is no single order of the two writes. (Either order alone would have been fine; coherence does not say which write wins.)\n\n**(c) Condition 2, visibility.** A write must become visible to other processors **after a sufficiently long time**. If P₂ never sees done = 1, its cached copy is never invalidated or updated. This is exactly the bug a cache coherence protocol prevents.\n\n**Not a violation:** P₂ reading done = 0 for a short while after P₁ wrote 1. Condition 2 only requires visibility \"eventually\", not immediately.\n\n**How hardware provides these:**\n- (1) the processor/cache checks its own pending writes (store buffer forwarding),\n- (2) invalidate or update messages to other caches,\n- (3) a **serialization point**: the **bus** in snoopy systems, the **directory/home node** in directory systems.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 10
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-009",
+      "front": "Explain the write-invalidate and write-update protocols with the slide's example (x = 1 in P0, P1 and memory; P0 writes 3).",
+      "back": "When the value of a variable is changed, **all its copies must either be invalidated or updated**.\n\n**Starting point (both figures):** P0 and P1 both execute `load x` → x = 1 in both caches and in memory.\n\n**(a) Write-invalidate protocol:** P0 executes `write #3, x`.\n- P0's copy becomes **x = 3** (and is now the only valid copy).\n- An **invalidate** message is sent: P1's copy is marked **invalid** (crossed out), and the memory copy is also stale (crossed out, with a write-back cache).\n- If P1 later reads x, it gets a **cache miss** and fetches the new value 3 (from P0's cache or from memory after write-back).\n\n**(b) Write-update protocol:** P0 executes `write #3, x`.\n- P0's copy becomes x = 3, and an **update** message carries the **new value** to all other copies: **P1's cache gets x = 3** and memory is updated to 3.\n- P1's next read hits in its cache with the new value: **no miss**.\n\n**In short:**\n\n| | invalidate | update |\n|---|---|---|\n| on a write | send a short invalidation (address only) | send the new data to all sharers |\n| others' copies | removed | kept, refreshed |\n| next read by others | **coherence miss** | **hit** |\n| repeated writes by one processor | only the first needs a bus transaction | **every** write is broadcast |",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 11,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-010",
+      "front": "Write-invalidate vs. write-update: what are the trade-offs, which is used in practice, and what extra problem does false sharing cause?",
+      "back": "**Which scheme is better depends on the characteristics of the parallel application**: the **frequency of reads and writes to shared variables**.\n\n**Classical trade-off:** **communication overhead** (updates) vs. **idling** (stalling on invalidated copies).\n\n**Write-invalidate (slide 14):**\n- **Efficient handling of the write traffic**: several writes in a row by the same processor need only one invalidation.\n- **Many coherence misses**, since every invalidation causes a miss when another processor reads again.\n\n**Write-update:**\n- **Eliminates coherence misses**: readers always have the current value.\n- **Much write traffic**, since **all copies of a block are updated for each write**, even if nobody reads them anymore.\n\n**Hybrid approaches** try to take **the best of both worlds** (e.g. update a few times, then switch to invalidation if the other copy is not used).\n\n**In practice: existing schemes are mainly based on the invalidate protocol** (MESI, MOESI, MESIF in Intel/AMD CPUs). Many approaches exist for maintaining the **state/ownership** of the shared data.\n\n**Additional problem: false sharing.** Coherence works on whole **cache lines** (e.g. 64 bytes), not single variables. If two processors write **different variables that happen to lie in the same line**, every write invalidates the other processor's copy, although they never share data. The line \"ping-pongs\" between the caches → many misses and much bus traffic for no logical reason (see the next card).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 12
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 14
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-011",
+      "front": "What is false sharing? Give a code example and explain how to avoid it.",
+      "back": "**False sharing:** two (or more) processors repeatedly access **different data items that lie in the same cache line**, and at least one of them writes. Since coherence is kept **per cache line**, each write **invalidates the whole line** in the other caches, although no data is actually shared. The line bounces between the caches (cache-line \"ping-pong\").\n\n**Example** *(beyond the slides)*: 4 threads count events in a shared array.\n```c\nlong count[4];                 /* 4 × 8 bytes = 32 bytes: one 64-byte line */\n\nvoid *worker(void *arg) {\n    int id = *(int *)arg;\n    for (long i = 0; i < 100000000; i++)\n        count[id]++;           /* each thread its own element... */\n    return NULL;\n}\n```\nLogically there is no sharing: each thread only touches `count[id]`. But all four counters are in **one cache line**, so every increment invalidates the line in the 3 other caches. The code can run **several times slower than with one thread**.\n\n**Fixes:**\n- **Padding/alignment:** give each counter its own cache line:\n```c\nstruct { long c; char pad[56]; } count[4];   /* 64 bytes each */\n```\n  or `alignas(64)` in C11/C++.\n- **Use a local variable** in the loop and write the shared result once at the end:\n```c\nlong local = 0; for (...) local++; count[id] = local;\n```\n- Distribute data in **larger blocks** instead of interleaving elements between threads (e.g. block instead of cyclic distribution of an array that is written).\n\n**Contrast with true sharing:** if threads really write the *same* variable, the misses are needed for correctness; only better algorithms (less sharing) help.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 12
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 60
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-012",
+      "front": "Exercise: count the coherence bus transactions under write-invalidate and write-update. (a) P1 writes a three times, then P2 reads a once. (b) P1 and P2 alternate: P1 writes a, P2 reads a, repeated 3 times. Both start with a shared copy of a.",
+      "back": "Count one bus transaction per invalidation, per update broadcast and per read miss.\n\n**(a) Three writes by P1, then one read by P2** (slide 13's timing diagram):\n- **Invalidate:** first write → 1 **invalidation** (P2's copy becomes invalid); P1 now owns the line, so writes 2 and 3 are **local** (0 transactions). P2's read → **miss** → 1 transaction (P1 supplies the data). **Total: 2.**\n- **Update:** every write broadcasts an **update** → 3 transactions; P2's read is a hit. **Total: 3.**\n→ Invalidate wins when one processor writes **many times before** anyone else reads.\n\n**(b) Alternating write (P1) / read (P2), 3 rounds** (a producer-consumer pattern):\n- **Invalidate:** each round: write → invalidation (1), read → miss (1) = 2 per round. **Total: 6.** (Strictly, after the first round P1's copy is shared again, so each write needs a new invalidation.)\n- **Update:** each round: write → update (1), read → hit (0). **Total: 3.**\n→ Update wins when every write is **soon read** by another processor.\n\n**Lesson (slide 12):** the best protocol depends on the **frequency of reads/writes to shared variables**: invalidate costs coherence misses (idling), update costs write traffic (communication overhead). Because write sequences without intervening reads are very common (loops, local work), real machines use **invalidate**-based protocols.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 13,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 14
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-013",
+      "front": "What is a snoopy cache system? How are invalidations delivered, and what makes snoopy caches perform well or badly?",
+      "back": "**Question:** how are invalidates sent to the right processors?\n\n**Snoopy caches:** there is a **broadcast medium** (typically a **bus**), and every cache has **snoop hardware** that **listens to all invalidates and read requests** on the bus and **performs the appropriate coherence operations locally** (figure: each processor has cache + tags + snoop H/W, all on one address/data bus with a \"dirty\" line, plus memory).\n- When a processor writes a shared line, it puts an invalidation on the bus; all other caches that have the line (checked via the tags) invalidate it.\n- When a processor has a read miss, the request is on the bus; a cache that holds the line **dirty** supplies the data (and memory is updated).\n\n**Performance (slide 16):**\n- Once a copy is tagged **dirty**, all further operations on it can be done **locally in the cache**, with no external traffic.\n- If a data item is **read** by several processors, it goes to the **shared** state in each cache and all further reads are **local**.\n- If processors **read and update the same data at the same time**, they generate coherence requests on the bus, which is **ultimately bandwidth-limited**.\n- **The bus is a shared resource** and is used as the **serialization point for write operations** (it gives condition 3, write serialization, for free).\n\n**Limitation:** each coherence operation is sent to **all** processors, and the bus bandwidth is fixed, so snooping **does not scale** beyond some tens of processors → **directory-based** systems.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 15,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 16
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-014",
+      "front": "Describe a simple three-state (MSI) invalidation protocol: states and transitions. *(The slides mention the dirty and shared states; the full protocol is from the textbook.)*",
+      "back": "*Beyond the slides*: Grama et al. (Ch. 2.4.6) describe this protocol; the slides only mention that lines can be **dirty** or **shared**.\n\nEach cache line is in one of three states:\n- **Invalid (I):** no valid copy.\n- **Shared (S):** a clean, valid copy; other caches may also have one; memory is up to date.\n- **Dirty / Modified (M):** the only valid copy, modified; memory is stale.\n\n**Transitions (local processor actions):**\n- read in **I** → read miss on the bus → **S** (the dirty owner, if any, supplies the data and goes to S).\n- write in **I** → write miss, invalidate other copies → **M**.\n- write in **S** → send **invalidate** on the bus → **M**.\n- read/write in **M** → hit, no bus traffic (that is why dirty lines are cheap).\n\n**Transitions (snooped bus events, other processors):**\n- another processor's **read** of a line we hold in **M** → we **flush** (supply data, write back) → **S**.\n- another processor's **write/invalidate** of a line we hold in **S** or **M** → **I** (from M, flush first).\n\n**Example:** x in memory. P0 reads (P0: S). P1 reads (P0: S, P1: S). P0 writes → invalidate (P0: M, P1: I). P1 reads → miss, P0 flushes (P0: S, P1: S, memory updated).\n\nReal CPUs add states: **E** (exclusive clean, so a later write needs no bus transaction) in MESI, **O** (owned) in MOESI, **F** (forward) in MESIF.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 16
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 12
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-015",
+      "front": "What is a directory-based coherence system? What is stored in the directory, and how does it differ from snooping?",
+      "back": "**Motivation:** in snoopy caches, **each coherence operation is sent to all processors**. This is an **inherent limitation** (bus bandwidth, and every cache must check every request).\n\n**Idea:** why not send coherence requests **only to those processors that need to be notified**?\n\n**Directory:** for **each data item (memory block / cache line)** the directory keeps\n- a **presence vector**: one bit per processor, saying which caches hold a copy;\n- the **global state** of the block (e.g. shared, dirty/exclusive, uncached).\n\n**How a write works:** P_i wants to write block B. The request goes to B's directory entry. The directory looks at the presence bits, sends **invalidations only to the processors whose bit is set**, waits for acknowledgements, sets the state to dirty with owner P_i, and clears the other bits.\n**How a read miss works:** if B is dirty in P_j's cache, the directory asks P_j to send the data (and write it back); otherwise memory supplies it. The reader's presence bit is set.\n\n**Example:** 64 processors, block B cached by P3 and P17 (bits 3 and 17 set). P5 writes B → only **2 invalidations**, instead of a broadcast to 63 caches.\n\n**Difference from snooping:**\n- point-to-point messages over a general **interconnection network** instead of broadcast on a bus;\n- the directory is the **serialization point** (instead of the bus);\n- scales to many more processors; typical of NUMA machines (each node's memory has its own directory, slide 4).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 17
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 18,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-016",
+      "front": "Centralized vs. distributed directory: describe both (figure on slide 18). What are the performance issues of directory-based schemes?",
+      "back": "**(a) Centralized directory:** all processors (each with a cache) are connected via the interconnection network to **one memory with one directory**. For each block the directory has **presence bits** (one per processor), a **state** field and the **data**.\n\n**(b) Distributed directory:** the **memory is distributed** over the nodes; each node has processor, cache, **memory, and the presence bits/state for the blocks of its own memory** (its \"home\" blocks). A request for a block is sent to the block's **home node**.\n\n**Performance of directory-based schemes (slide 19):**\n- The need for a **broadcast medium is replaced by the directory**: fewer messages, and they do not need a bus.\n- The **additional bits** to store the directory may add **significant overhead** (memory). *Example:* 64 processors, 64-byte lines → a 64-bit (8-byte) presence vector per 64-byte line = **12.5 % extra memory** (+ state bits); with 256 processors it is 32 bytes per line = **50 %**. (Real systems use limited or coarse vectors.)\n- The **underlying network must be able to carry all the coherence requests** (invalidations, acknowledgements, data).\n- The **directory is a point of contention** (all requests for a block go through it), therefore **distributed directory schemes are often used**: the load is spread over all nodes, and the directory capacity grows with the number of nodes.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 18,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 19
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-017",
+      "front": "Compare snoopy and directory-based cache coherence.",
+      "back": "| | Snoopy | Directory-based |\n|---|---|---|\n| How requests reach caches | **broadcast** on a shared medium (bus); every cache snoops every transaction | **point-to-point** messages, only to the caches listed in the presence vector |\n| State kept | per cache line in each cache (tags: dirty/shared/invalid) | additionally, per memory block: **presence vector + global state** |\n| Serialization point | the **bus** | the **directory** (home node) |\n| Interconnect | bus (or other broadcast medium) | any scalable network (mesh, torus, …) |\n| Extra cost | snoop hardware; bus bandwidth | **directory memory** (bits per block, grows with p); extra latency (go via the home node, 3-hop transactions) |\n| Bottleneck | **bus bandwidth**; every cache must check all traffic | **directory contention** → distribute it |\n| Scalability | small systems (≈ up to tens of cores) | large systems (hundreds of cores), NUMA |\n| Typical use | single-socket multicore (often with a snoop filter), classic SMPs | multi-socket and many-core servers, large NUMA machines |\n\n**Example:** on a 4-core laptop CPU, snooping (often with an inclusive L3 acting as a filter) is cheap and fast. A 64-core or 8-socket server cannot broadcast every miss to every core, so it uses directory-like structures (snoop filters / home agents).\n\n**Common to both:** they implement the same coherence guarantees (program order, visibility, write serialization), usually with **invalidation**-based protocols, and both suffer from **false sharing**.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 15
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 16
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 17
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 19
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-018",
+      "front": "What are the two aspects of correct programming of shared-memory systems (coherency vs. consistency)? How are they complementary?",
+      "back": "**Cache-coherency problem:** two processors may have **different values in their caches for the same memory location**. Informally a memory system is **coherent** if each read of a variable returns the value **last written**.\n\n**Two different aspects** of correct programming with shared memory:\n1. **Coherency: which value** is returned by a read operation?\n2. **Consistency: when** is a previously written value read by a read operation?\n\n**Coherency (summary of slide 21):**\n1. preservation of program order for a **single** processor for a variable x;\n2. coherent memory: a written value has to become visible to other processors (after a time delay);\n3. write serialization of writes by different processors to the **same variable**.\n→ Coherency is maintained, **but it is not specified *when* a written value is visible**.\n\n**Coherency and consistency are complementary:**\n- **Coherency** deals with read and write accesses to **the same memory location**.\n- **Consistency** describes the behaviour of reads and writes in terms of **different memory locations**.\n\n**Example:** P1: `data = 42; flag = 1;` P2: `while (flag == 0); print(data);`. Coherence guarantees that P2 eventually sees flag = 1 and eventually data = 42. Only the **consistency model** says whether P2 can see flag = 1 **before** data = 42 (and print an old value).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 20
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 21
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-019",
+      "front": "Which assumptions about coherency does the lecture make (slide 21)?",
+      "back": "**Assumptions regarding coherency:**\n\n1. **A write operation is not finished before the effect of the write is visible to all other processors.**\n   So \"the write is done\" means: every other processor would now read the new value (all invalidations have been acknowledged). A processor cannot just put the value in its own cache and call the write finished.\n\n2. **A processor does not change the order of its own write operations, or of write operations from other processors** *(the slide's wording: \"does not cache the order\")*:\n   - **Changing the order of read operations is possible.**\n   - **Write operations have to be finished in program order.**\n\n**Why these assumptions matter:** they define what \"finished\" means for the consistency models that follow. For example, the sufficient conditions for sequential consistency (wait until a memory operation has finished before starting the next) only make sense if \"finished\" means globally visible.\n\n**Example:** P1 executes x = 1; y = 2. Under these assumptions, x = 1 must be finished (visible everywhere) before y = 2 can be finished. So any processor that sees y = 2 also sees x = 1. But P1 may reorder its *reads*: e.g. in `r1 = w; r2 = z;` the read of z may be performed before the read of w.\n\nLater models (processor consistency, PSO, weak ordering) **relax** exactly these orders to gain performance.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 21
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-020",
+      "front": "What is a memory consistency model? Which design aspects distinguish the models?",
+      "back": "**Memory/cache coherency** gives each processor the **same unique view of memory** for each location (every processor gets the same value as the others, if the program has such an operation). It says **nothing about the order** in which memory operations (to different locations) **become visible**.\n\n**Memory consistency models** care about **in which order the memory accesses of a processor are made visible to other processors**. This is about the **semantics/correctness** of shared-memory programs.\n\n**Design aspects of consistency models:**\n- **(a) Are the memory accesses of the processors performed in program order?** (When is an access visible, when is it finished?)\n- **(b) Are the memory operations made visible to other processors in the same order** (do all processors observe the same order)?\n\n**Example of why it matters:**\n```c\n/* P1 */                /* P2 */\ndata = 42;              while (flag == 0) ;\nflag = 1;               print(data);\n```\n- If writes become visible **in program order** (SC, TSO), P2 prints 42.\n- If the hardware may make `flag = 1` visible **before** `data = 42` (PSO, weak ordering), P2 may print an old value, unless the programmer adds a synchronization operation (fence) between the two writes.\n\nMemory consistency models **limit the possible execution orders**. Stricter models = fewer orders, easier programming, less hardware freedom (lower performance).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 22
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 23
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-021",
+      "front": "Example: P₁: a=1; print b,c. P₂: b=1; print a,c. P₃: c=1; print a,b (all start at 0). How many outputs are possible with arbitrary order? Why is 000000 impossible with program order?",
+      "back": "**Program** (variables a, b, c initialized with 0):\n\n| | P₁ | P₂ | P₃ |\n|---|---|---|---|\n| | (1) a = 1; | (3) b = 1; | (5) c = 1; |\n| | (2) print b, c; | (4) print a, c; | (6) print a, b; |\n\nThe output is **6 values** (two per print), **each 0 or 1**.\n\n**Arbitrary order of instructions** (no constraints at all, e.g. even a print before its own write): **2⁶ = 64 possible outputs**.\n\n**With program order for each processor:** the output **000000 is impossible**.\n*Why:* consider the print that executes **last** of the three prints. Each processor does its write before its own print, so when the last print runs, **all three writes (1), (3), (5) have already happened**. That print therefore outputs **two 1s**. So at least two of the six values are 1.\n\n**A possible order:** (1)(2)(3)(4)(5)(6) gives P₁ prints b,c = 0,0; P₂ prints a,c = 1,0; P₃ prints a,b = 1,1 → **001011**.\n\n*(Brute-forcing all interleavings that respect program order gives exactly **19** different outputs out of the 64. Not on the slides, but a nice check.)*\n\n**Point of the example:** memory consistency models **limit the possible execution orders**, and so the possible outputs. The programmer must know which outputs can occur to write correct programs.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 23
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-022",
+      "front": "Define sequential consistency (Lamport 1979). Why is it stronger than coherency?",
+      "back": "**A multiprocessor system is sequentially consistent (SC) if:**\n- **each processor performs its memory operations in the program order of its program**, and the values **become visible in that order**; and\n- **the overall effect of all memory operations (of all processors) is an order obtained by interleaving all the memory operations.**\n\nLamport's formulation: the result of any execution is the same as if the operations of all processors were executed in **some sequential order**, and the operations of each processor appear in this sequence in the order specified by its program.\n\n**Further assumptions:**\n- **Memory operations are atomic**: the effect of an operation becomes visible (to everyone) **before** any other processor performs an operation.\n- **Program order** means the order in the **source code**.\n\n**→ SC gives a total order of all memory operations of a program.** That is **stronger than coherency**, because **all memory operations (to all locations)** are affected; coherence only orders operations on **each location separately**.\n\n**Analogy:** all processors' operations are cards dealt onto **one single pile**. Each processor's cards stay in their own order, but they may be interleaved arbitrarily with the others. Everyone looks at the same pile.\n\n**Practical view:** SC is what programmers intuitively expect (\"one thing at a time\"). Real CPUs (x86, ARM) do **not** provide SC by default for performance reasons; languages (C11/C++11 `seq_cst` atomics, Java `volatile`) give SC only for specially marked variables.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 24
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-023",
+      "front": "Under sequential consistency, the three-processor example (P₁: a=1; print b,c / P₂: b=1; print a,c / P₃: c=1; print a,b) can output 001011 and 111111 but not 011001. Explain each.",
+      "back": "Output order: P₁ prints (b, c), P₂ prints (a, c), P₃ prints (a, b).\n\n**001011 ✓**: interleaving **(1)(2)(3)(4)(5)(6)**:\n- (2) P₁ prints b, c = 0 0 (nothing else written yet),\n- (4) P₂ prints a, c = 1 0,\n- (6) P₃ prints a, b = 1 1.\n\n**111111 ✓**: all writes first: **(1)(3)(5)(2)(4)(6)**: every print sees all 1s.\n\n**011001 ✗**: P₁ prints b = 0, c = 1; P₂ prints a = 1, c = 0; P₃ prints a = 0, b = 1. Derive the required order:\n- P₁: c = 1 → (5) before (2); b = 0 → (2) before (3).\n- P₂: c = 0 → (4) before (5).\n- program order: (3) before (4).\n- Chain: (5) < (2) < (3) < (4) < (5): a **cycle** → no interleaving exists → **impossible under SC**.\n(P₃'s a = 0 also needs (6) before (1), while P₁'s c = 1 needs (5), and so (6), … more contradictions.)\n\n**Method for such exercises:** turn each printed value into an ordering constraint (0 → the print came before that write, 1 → after it), add the program-order edges, and check for a **cycle**. A cycle means impossible under SC.\n\n**Another check:** 110110 → P₃ printed b = 0 → (6) < (3); P₂ printed a = 0 → (4) < (1); P₃ printed a = 1 → (1) < (6); with (3) < (4): (3) < (4) < (1) < (6) < (3) → cycle → also impossible. 101011, by contrast, is possible: (1)(3)(2)(4)(5)(6).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 25
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-024",
+      "front": "Coherency vs. consistency example: P₁: A = 1. P₂: while (A == 0); B = 1. P₃: while (B == 0); print A. What does SC print, and how can a coherent but not SC system print A = 0?",
+      "back": "**Program** (A = B = 0 initially):\n\n| P₁ | P₂ | P₃ |\n|---|---|---|\n| (1) A = 1 | (2) while (A == 0); | (4) while (B == 0); |\n| | (3) B = 1; | (5) print A; |\n\nP₂ waits until A gets the value 1 and then sets B = 1; P₃ waits until B gets 1 and then prints A.\n\n**Under SC:** the only possible order is **(1), (2), (3), (4), (5)**, and P₃ prints **A = 1**. P₃ can only pass (4) after (3), which comes after P₂ saw A = 1, which comes after (1).\n\n**Coherent but not SC:** coherence gives **write serialization for each variable**, but **not atomicity** (a write need not become visible to all processors at the same time):\n- **(3) can become visible on P₃ before (1)** → P₃ leaves its loop, reads its **old cached A = 0**, and **prints A = 0**.\n- Each variable on its own is still coherent: A only goes 0 → 1, B only goes 0 → 1, and all processors eventually agree.\n\n**Lesson:** coherence (per location) ≠ consistency (order between different locations). **Sequentialization of memory accesses is not enough; atomicity must be added** (a write is finished only when it is visible to everyone).\n\nThis is the classic causality / \"write-to-read atomicity\" problem. In C/C++ it is solved with **release/acquire** atomics, which also make causality transitive.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 26
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 28
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-025",
+      "front": "Explain step by step how the coherence-only system (directory, invalidate protocol) produces A = 0 in the P₁/P₂/P₃ example.",
+      "back": "**Setup (slide 27):** cache coherence with an **invalidate protocol on a directory basis**. Initially A = 0, B = 0. The **blocks with A and with B are in state S (shared) in the caches of P₂ and P₃**. Each processor performs its operations in program order and starts an operation only when its previous one has finished. **No assumptions about the run times of operations in the network.**\n\n**A possible total execution order (slide 28):**\n- **a) P₁ executes (1) A = 1:** cache miss → **directory access for A** → **invalidation messages to P₂ and P₃** are sent.\n- **b) P₂ executes (2):** **read miss** → a **copy of the current value A = 1** is sent (update in global memory). P₂ leaves its loop.\n  *(The slide says P₂ \"didn't even get the message\" here. A read miss only happens once P₂'s copy of A has been invalidated, so the point is rather that P₂ gets the new A = 1 quickly, while P₃'s invalidation for A is still under way.)*\n  **P₂ executes (3) B = 1:** **write miss** (its B is only in state S) → **directory access for B** → **invalidation messages for P₁ and P₃**.\n- **c) P₃ executes (4), and the invalidation for B has arrived:** **read miss** → the current value **B = 1** is sent (global memory updated). P₃ leaves its loop.\n  **P₃ executes (5)** and has **not even received the invalidation message from P₁** (for A; it is delayed in the network) → **A = 0 is read from the cache (old value)**.\n\n**SC is violated:**\n- P₂ sees the order **A = 1; B = 1;**\n- P₃ sees the order **B = 1; A = 1;** (it sees the new B but the old A).\n\n**Conclusion: sequentialization of memory accesses is not enough, atomicity must be added**: P₁'s write may only count as finished when **all invalidations have been acknowledged**. That is condition 2 of the sufficient conditions for SC.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 27
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 28,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-026",
+      "front": "State the sufficient conditions for sequential consistency. What are the advantage and disadvantage of SC?",
+      "back": "**Sufficient conditions for SC:**\n1. **Each processor performs its memory operations in program order** (no out-of-order execution of memory operations).\n2. **After starting a memory operation, the processor waits until that operation has finished**, in particular until the invalidation **acknowledgements are in** (the slide: \"the (I)-marks are set\").\n3. **After a read, the processor waits until this read and the write whose value the read returns have finished** (are visible to everyone).\n\n**No assumptions** are made about the cooperation of the processors, the parameters of the network, or the memory organization.\n\n**Example (slide 29):** condition 3 fixes the previous example. After reading A (= 1), P₂ **waits until P₁'s write A = 1 has finished** (all invalidations done, so P₃'s old copy of A is gone) before it does B = 1. → When P₃ sees B = 1, it can only read the new A. In general P₃ reads **for both A and B either old or new values in a consistent way**.\n\n**Advantage:** SC has a **simple programming model**: the program behaves as if there were one memory and the processors took turns.\n\n**Disadvantage:** **atomicity can lead to inefficiency**. Every memory operation waits for the previous one to be globally visible, so the processor cannot hide memory latency (no store buffers, no overlapping of misses, limited out-of-order execution). Each write miss can cost hundreds of cycles of stalling. That is why weaker models exist.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 29
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-027",
+      "front": "Which four execution orders of reads and writes does SC require? Name the matching data dependence for each.",
+      "back": "**SC requires the following orders for the read and write operations of one processor** (A → B: if A comes before B in program order, A must be performed before B):\n\n| | Order | Meaning | If same location |\n|---|---|---|---|\n| 1 | **R → R** | read accesses in program order | — (no dependence) |\n| 2 | **R → W** | a read and a later write in program order | **anti-dependence** (WAR) |\n| 3 | **W → W** | consecutive writes in program order | **output dependence** (WAW) |\n| 4 | **W → R** | a write and a later read in program order | **true dependence** (RAW) |\n\n**Weaker consistency models remove some of these strict orders of SC**, but only for **different** memory locations. For the **same** location the dependence must always be respected (otherwise even a single thread would compute wrong results).\n\n**Examples** (x, y different variables):\n- R → R: `r1 = x; r2 = y;`, may y be read before x?\n- R → W: `r1 = x; y = 1;`, may the write of y become visible before x is read?\n- W → W: `x = 1; y = 1;`, may y = 1 become visible before x = 1?\n- W → R: `x = 1; r1 = y;`, may y be read before x = 1 is visible? (This is the one store buffers break.)\n\n**Overview of the models:**\n\n| Model | relaxes |\n|---|---|\n| SC | nothing |\n| Processor consistency / TSO | W → R |\n| PSO | W → R, W → W |\n| Weak ordering | all four (W → R, W → W, R → R, R → W), plus synchronization operations |",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 30
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-028",
+      "front": "What is processor consistency / TSO? Explain the slide's example (P₁: A=1; print B. P₂: B=1; print A).",
+      "back": "**Processor consistency (PC) / Total Store Ordering (TSO):** removes the requirement **W → R**: a **read may be executed before an earlier write has finished**, if there is no data dependency (different locations). The other three orders stay.\n- **TSO** is the term for the **SPARC** processor (Sun), **PC** for the **Intel Pentium** processor; both are names for the **same principle**. (Today's x86 is also essentially TSO.)\n\n**Typical implementation:** a **store buffer**. Writes are put in a FIFO buffer and drain to the cache later; reads do not wait for the buffer to empty (but see their own buffered writes).\n\n**Example** (A = B = 0 initially):\n\n| P₁ | P₂ |\n|---|---|\n| (1) A = 1; | (3) B = 1; |\n| (2) print B; | (4) print A; |\n\n- **SC:** always (1) before (2) and (3) before (4). Whatever the interleaving, the print that runs second sees the other's write → **A = 0 and B = 0 is not possible**.\n- **TSO:** output **A = 0 and B = 0 is possible**: P₁'s write A = 1 still sits in P₁'s store buffer when (2) reads B = 0, and at the same time P₂'s B = 1 sits in its buffer when (4) reads A = 0. (Slide: \"(3) must not be finished before (2) is executed\".)\n\n**Note:**\n- **Correct behaviour for synchronous programs** (programs that synchronize properly).\n- **Hiding of write latencies is possible**: the processor does not stall on write misses.\n\nThis exact pattern (Dekker's / Peterson's mutual exclusion) **breaks on x86** unless a fence (`mfence`) or an atomic instruction is used between the write and the read.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 31
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-029",
+      "front": "What is Partial Store Order (PSO)? Explain the slide's flag example under SC, TSO and PSO.",
+      "back": "**PSO** removes the requirements **W → R and W → W** (for different locations):\n- **Write operations can become visible in an order different from program order.**\n- → **Overlapping of write operations is possible**, which helps with **write misses** (a later write that hits in the cache does not have to wait for an earlier write that misses).\n\n**Example** (A = flag = 0 initially):\n\n| P₁ | P₂ |\n|---|---|\n| (1) A = 1; | (3) while (flag == 0); |\n| (2) flag = 1; | (4) print A; |\n\n- **SC:** output **A = 0 is not possible**. P₂ leaves the loop only after (2), which comes after (1) → prints 1.\n- **TSO:** output **A = 0 is not possible**. Writes are still made visible in program order (FIFO store buffer), so flag = 1 cannot be visible before A = 1. (Only W → R is relaxed, and P₂'s reads stay in order.)\n- **PSO:** **flag = 1 can be finished before A = 1** (e.g. A misses in the cache, flag hits) → P₂ sees flag = 1, reads the old A → **output A = 0 is possible**.\n\n**Fix on a PSO (or weaker) machine:** put a **store-store barrier / fence** between (1) and (2) (e.g. SPARC `membar #StoreStore`, ARM `dmb st`), or use a release write for flag (C11: `atomic_store_explicit(&flag, 1, memory_order_release)`) and an acquire read in P₂.\n\nThis is the classic **message passing via a flag** pattern. It is the main reason weaker models need explicit synchronization operations.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 32
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-030",
+      "front": "What is weak ordering? What do its synchronization operations guarantee? Give an example of correct code.",
+      "back": "**Weak ordering** also removes the requirements **R → R and R → W** (so all four orders between different locations are relaxed) → **there is no guarantee on any order** of ordinary memory operations.\n\n**Instead there are additional synchronization operations** (fences / barriers / sync instructions):\n- **a)** All read and write operations performed **before** the synchronization operation (in program order) are **finished before the synchronization operation is executed**.\n- **b)** A synchronization operation is **completed before any read or write operations following it** are executed.\n\nSo ordinary accesses can be reordered freely **between** synchronization points, but never **across** them. The programmer (or the compiler, from locks/atomics) marks where order matters.\n\n**Example**, the flag pattern made correct under weak ordering:\n```c\n/* P1 */                     /* P2 */\nA = 1;                       while (flag == 0) ;\nsync();   /* fence */        sync();   /* fence */\nflag = 1;                    print(A);   /* prints 1 */\n```\n- P₁'s sync: A = 1 is finished before flag = 1 can be performed (a).\n- P₂'s sync: the read of A cannot be performed before the read of flag that ended the loop (b).\n\n**Why use it:** the hardware gets maximum freedom (out-of-order loads, write buffers, overlapping misses) and pays the ordering cost only at the few synchronization points. Programs that use **locks/mutexes correctly** (data-race-free) behave as under SC, since `pthread_mutex_lock/unlock` contain the necessary fences. Real examples: ARM and POWER are weakly ordered; C11/C++11 `atomic_thread_fence`.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 33
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-031",
+      "front": "Exercise: for each outcome, which models (SC, TSO, PSO, weak ordering) allow it? (a) P₁: A=1; print B ∥ P₂: B=1; print A → prints B=0 and A=0. (b) P₁: A=1; flag=1 ∥ P₂: while(flag==0); print A → prints A=0. (c) P₁: r1=X; Y=1 ∥ P₂: r2=Y; X=1 → r1=1 and r2=1.",
+      "back": "**(a) Store-buffering (both read 0):** needs **W → R** relaxed (each read passes its own earlier write).\n- SC: ✗ · TSO/PC: **✓** · PSO: **✓** · Weak ordering: **✓**\n\n**(b) Message passing via flag (A = 0):** needs **W → W** relaxed in P₁ (flag visible before A), or **R → R** relaxed in P₂ (A read before flag).\n- SC: ✗ · TSO: ✗ (writes stay in order, reads stay in order) · PSO: **✓** (W → W relaxed) · Weak ordering: **✓**\n\n**(c) Load buffering (r1 = 1 and r2 = 1):** each processor's write must become visible before its own earlier read is performed → needs **R → W** relaxed.\n- SC: ✗ · TSO: ✗ · PSO: ✗ (PSO keeps R → R and R → W) · Weak ordering: **✓**\n*(Case (c) is not on the slides; it follows from the table of relaxed orders.)*\n\n**Method:** for the outcome, find which program-order pair must be performed \"backwards\" (W→R, W→W, R→R or R→W). The outcome is possible exactly under the models that relax that pair:\n\n| Model | relaxes | (a) | (b) | (c) |\n|---|---|---|---|---|\n| SC | — | ✗ | ✗ | ✗ |\n| TSO / PC | W→R | ✓ | ✗ | ✗ |\n| PSO | W→R, W→W | ✓ | ✓ | ✗ |\n| Weak ordering | all | ✓ | ✓ | ✓ |\n\nWith synchronization operations (fences) placed between the two accesses of each processor, **all three outcomes become impossible** under every model.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 30
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 31
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 32
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 33
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-032",
+      "front": "Why is an ideal parallel computer (PRAM) not realizable? What is its switch complexity?",
+      "back": "**Ideal parallel computer architecture: the PRAM** (Parallel Random Access Machine, see F4): p processors share one global memory; each memory access takes **unit time**, regardless of how many processors access memory at the same time.\n\n**Physical realization:** **processors and memories are connected via switches**. For a PRAM, these switches must deliver **any word to any processor in O(1) time**, for all processors at once.\n\n**Switch complexity:** to connect each of the **p processors** to each of the **m memory words** at the level of words, you need a switch for every (processor, word) pair: **O(m·p)** switches.\n\n**Example:** p = 64 processors and m = 2³⁰ words (8 GiB of 64-bit words) → 64 · 2³⁰ ≈ **6.9·10¹⁰ switches**. That is impossible to build.\n\n**Conclusion:** for meaningful values of p and m, **a true PRAM is not realizable**. Real machines use:\n- **memory banks** instead of single words (a crossbar of p × b, with b ≪ m),\n- **interconnection networks** with fewer switches (multistage networks, meshes, …), which bring **latency, limited bandwidth and contention**.\n\nThat is why the rest of the lecture studies **network topologies and their cost/performance trade-offs**, and why the cost models (t_s, t_w) are needed instead of \"every access costs 1\".",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 35
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-033",
+      "front": "What do interconnection networks do? Distinguish static (direct) and dynamic (indirect) networks.",
+      "back": "**Interconnection networks (ICNs)** provide **processor-to-processor** and **processor-to-memory** connections.\n\n**Static networks (direct networks):**\n- Consist of a number of **point-to-point links** between the processing nodes. Each node has a network interface/switch, and nodes are connected **directly** to each other.\n- Historically used to link **processors to processors** → **distributed-memory** systems (message passing).\n- Examples: linear array, ring, 2-D mesh, torus, hypercube, completely connected network, star.\n\n**Dynamic networks (indirect networks):**\n- The network consists of a number of **switching elements** that the processors are **attached** to. Paths between nodes are set up **dynamically** through the switches; switches are not processing nodes.\n- Historically used to link **processors to memory** → **shared-memory** systems.\n- Examples: bus, crossbar, multistage networks (Omega), dynamic trees (fat trees).\n\n**Figure (slide 37):** (a) static network: four processing nodes P, each with a network interface/switch, connected in a ring. (b) dynamic/indirect network: the four P's connect to a ring of four **switching elements**, and the switches route the messages.\n\n**Today** the distinction is blurred: clusters use indirect switched networks (InfiniBand/Ethernet fat trees) for message passing, and on-chip meshes in many-core CPUs are direct networks carrying cache-coherence traffic.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 36
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 37,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-034",
+      "front": "What is the degree of a switch, and how does switch cost grow with it? How do network interfaces affect performance (cluster vs. tightly coupled multicomputer)?",
+      "back": "**Switches** map a **fixed number of inputs to outputs**.\n- The **total number of ports** on a switch is its **degree**.\n- **Cost of a switch:** it grows as the **square of the degree** (the internal crossbar), the **peripheral hardware linearly** with the degree, and the **packaging cost linearly with the number of pins**.\n- *Example:* going from a degree-8 to a degree-32 switch (4×) makes the internal switching about **16×** more expensive. This is why big networks are built from many small switches (multistage networks, fat trees) instead of one huge crossbar.\n\n**Network interfaces:**\n- **Processors talk to the network via a network interface** (NIC).\n- The network interface may **hang off the I/O bus** (e.g. PCIe) or **the memory bus**.\n  - **In a physical sense, this distinguishes a cluster from a tightly coupled multicomputer**: a cluster = ordinary computers with NICs on the I/O bus (e.g. Ethernet/InfiniBand cards); a tightly coupled multicomputer = interface attached close to the memory/processor (custom supercomputer nodes).\n- **The relative speeds of the I/O and memory buses affect the performance of the network**: an I/O bus is typically slower and has more latency, so data crossing it pays extra.\n\n**Example:** a message sent over an I/O-bus NIC goes CPU → memory → PCIe → NIC → wire, which adds microseconds of latency. An interface on the memory bus (or on-chip) can be much faster, but needs custom hardware.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 38
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-035",
+      "front": "Define the evaluation metrics for interconnection networks: diameter, connectivity, bisection width, bisection bandwidth, cost.",
+      "back": "| Metric | Definition | Better if |\n|---|---|---|\n| **Diameter** | the **maximum distance** (shortest-path hops) between any two nodes | **smaller** (lower worst-case latency) |\n| **Connectivity** (arc connectivity) | the **minimum number of arcs that must be removed to break the network into two disconnected networks**; measures the **multiplicity of paths** | **larger** (fault tolerance, less contention) |\n| **Bisection width** | the **minimum number of arcs that must be removed to partition the network into two equal halves** | **larger** |\n| **Bisection bandwidth** | the **minimum volume of communication allowed between any two halves** of the network = bisection width × bandwidth per link | **larger** |\n| **Cost** | the **number of links** in the network | **smaller** |\n\n**Example: ring of 8 nodes:**\n- diameter = 4 (to the opposite node);\n- connectivity = 2 (you must cut 2 links to disconnect it);\n- bisection width = 2 (cut the ring into two halves of 4: two links);\n- with 1 GB/s links, bisection bandwidth = 2 GB/s;\n- cost = 8 links.\n\n**Why bisection width matters:** in all-to-all patterns (e.g. transposing a matrix, FFT), half the data must cross the bisection. If p/2 nodes each send m bytes to the other half, the time is at least (p/2 · m) / bisection bandwidth.\n\n**Topologies trade performance for cost**; commercial machines often use **hybrids** of several topologies for reasons of packaging, cost and available components (slide 39).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 39
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 40
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-036",
+      "front": "Describe bus-based networks. What are their properties, and how do caches help?",
+      "back": "**Bus-based network** (figure (a)): all processors (and the shared memory) are attached to a **shared medium** with an **address bus and a data bus**. **Information is broadcast**: every transfer is seen by all nodes. Only **one transfer at a time** can use the bus.\n\n**Evaluation:**\n- **Diameter: O(1)**, since any node reaches any other in one bus transfer;\n- **Connectivity: O(1)**;\n- **Bisection width: O(1)**, since one bus carries everything;\n- **Cost: O(p)**, since each processor adds one connection.\n\n**Problem:** the **bandwidth of the bus is fixed** and shared by all p processors, so per-processor bandwidth drops as 1/p → the bus becomes the **bottleneck**; buses scale only to a small number of processors.\n\n**Caches / local memory help** (figure (b)): each processor has a **cache/local memory**, so most data accesses (local data, code, stack, and repeated accesses to shared data) are served locally, and **only remaining misses and coherence traffic use the bus**.\n*Example (in the style of the textbook):* if a program needs 1 data word per 4 cycles, and 80 % of accesses hit in the local cache, bus traffic drops to 20 %, so the same bus can support **5× more processors**.\n\n**Advantages:** cheap, simple, and the broadcast property is exactly what **snoopy cache coherence** needs (every cache sees every transaction, and the bus serializes writes).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 41,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-037",
+      "front": "Describe the crossbar network. What are its properties, advantages and drawbacks?",
+      "back": "**Crossbar:** a **switch-based network**. p processing elements on one side, b memory banks on the other, and a **grid of p × b switching elements**: at each crossing point a switch can connect processor i to memory bank j.\n\n**Supports simultaneous connections:** any processor can connect to any free memory bank **at the same time** as other pairs. It is **non-blocking**: a connection between a free processor and a free bank never blocks another connection.\n\n**Evaluation (slide 42 and table on slide 55):**\n- **Diameter: O(1)**, a single switch on every path;\n- **Connectivity: O(1)** (table: 1);\n- **Bisection width: O(p)** (table: p);\n- **Cost: O(p²)** switches (p × b, with b ≥ p).\n\n> Slide 42 puts question marks behind connectivity O(1) and bisection width O(p); the table on slide 55 gives 1 and p.\n\n**Example:** 64 processors × 64 memory banks = **4096 switches**; 1024 × 1024 = about **10⁶ switches**. The cost grows quadratically, which is why large crossbars are not built.\n\n**Advantages:** best performance: no contention inside the network (only if two processors want the **same bank**), constant latency.\n\n**Drawbacks:** the O(p²) cost (and wiring/area) makes it **not scalable**. Used for small sizes: inside switches, on-chip connections between cores and cache slices, in small SMPs. Larger systems use **multistage networks** (O(p log p)) as a compromise between bus (cheap, slow) and crossbar (fast, expensive).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 42,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 55
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-038",
+      "front": "What is a multistage interconnection network? Describe the Omega network: structure, number of switches, cost.",
+      "back": "**Multistage interconnection network** (figure 2.9): between the p processors and the b memory banks there are **several stages of small switches** (stage 1, stage 2, …, stage n). A connection passes through one switch in each stage. A **compromise**: cheaper than a crossbar, more bandwidth than a bus.\n\n**Omega network:**\n- p inputs and p outputs, **log p stages**, each stage with **p/2 switches of size 2 × 2**.\n- Between the stages the links follow the **perfect shuffle** pattern: link i goes to position j where\n  j = 2i for 0 ≤ i ≤ p/2 − 1, and j = 2i + 1 − p for p/2 ≤ i ≤ p − 1,\n  i.e. a **left rotation of the bits** of i (e.g. 011 → 110, 101 → 011). *(This definition is from the textbook.)*\n- Each 2 × 2 switch has two settings: **pass-through** (straight) or **crossover**.\n\n**Size and cost:** **p/2 × log p switching nodes** → cost grows as **Θ(p log p)**.\n*Example:* p = 8 → 3 stages × 4 switches = **12 switches** (slide 44 figure). p = 1024 → 10 × 512 = **5120 switches**, vs **≈ 10⁶** crosspoints for a 1024 × 1024 crossbar.\n\n**Drawback:** it is **blocking**: two connections may need the same link at the same time, even if their sources and destinations are all different (next cards).\n\n> The table on slide 55 lists the Omega network's **cost as p/2**, which does not match slide 44's p/2·log p switching nodes. p/2 is the number of switches (and of link pairs) **per stage**; the total cost is Θ(p log p).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 43
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 44,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 55
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-039",
+      "front": "How is a message routed in an Omega network? Route 010 → 111 through the 8 × 8 Omega network.",
+      "back": "**Routing rule (slide 45):** let **s** be the binary representation of the source and **d** that of the destination.\n- At the **first** switching stage, compare the **most significant bits** of s and d:\n  - **same → pass-through** mode;\n  - **different → crossover**.\n- **Repeat for each of the log p stages**, using the **next bit** each time (stage 2: middle bit, stage 3: least significant bit).\n\n**Why it works** *(beyond the slides)*: the perfect shuffle rotates the address left, so at each stage a new bit of the address arrives in the lowest position, and the switch either keeps it (pass) or replaces it with the destination's bit (crossover). After stage i, the link address is the lower bits of s followed by the top i bits of d. After log p stages it is exactly d.\n\n**Example: 010 → 111** (p = 8, 3 stages):\n\n| Stage | bit of s | bit of d | switch | link after the stage |\n|---|---|---|---|---|\n| 1 | 0 (MSB) | 1 | **crossover** | s₁s₀d₂ = 1 0 1 |\n| 2 | 1 | 1 | **pass-through** | s₀d₂d₁ = 0 1 1 |\n| 3 | 0 (LSB) | 1 | **crossover** | d₂d₁d₀ = 1 1 1 ✓ |\n\n**Properties:**\n- Routing is **self-routing**: each switch decides with one bit, no tables needed.\n- There is **exactly one path** between each source-destination pair.\n- **It is not a non-blocking switch**: two messages can need the same link (next card).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 45
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 46
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-040",
+      "front": "Why is the Omega network blocking? Explain the slide's example: 010 → 111 and 110 → 100 conflict on link AB.",
+      "back": "**Example (slide 46):** two messages are sent at the same time:\n- message 1: **010 → 111**\n- message 2: **110 → 100**\n\nSources and destinations are all different, so a **crossbar could serve both**. In the Omega network, **one of them is blocked at link AB**.\n\n**Why** *(computing the paths, beyond the slide)*: after stage 1 a message is on link **s₁ s₀ d₂** (the two low bits of the source, then the top bit of the destination):\n- 010 → 111: s₁s₀ = 10, d₂ = 1 → link **101**\n- 110 → 100: s₁s₀ = 10, d₂ = 1 → link **101**\n\nBoth need **the same output link (101) of the same stage-1 switch** (switch A, the third switch from the top), which leads to switch B in stage 2. A link can carry only one message at a time → **conflict**. One message must wait (or be dropped and retried) → **blocking**.\n\n**General point:** an Omega network has **only one path** per source-destination pair, and only **p/2 · log p** switches. It cannot realize all p! permutations at once (a crossbar can). Each switch setting serves two inputs, so there are only 2^((p/2)·log p) settings in total, far fewer than p! for large p.\n\n**Consequences:**\n- performance depends on the **communication pattern**: some permutations (e.g. shifts) work without conflicts, others suffer contention;\n- remedies: buffering in the switches, extra stages (e.g. Beneš networks, which are rearrangeably non-blocking), or randomized routing.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 46,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 45
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-041",
+      "front": "Describe the completely connected and the star-connected network. Give their properties.",
+      "back": "**(a) Completely connected network** (slide 47: 8 nodes): **every node has a direct link to every other node**.\n- Diameter **1**: any message needs one hop.\n- Bisection width **p²/4**, arc connectivity **p − 1**.\n- Cost (links) **p(p − 1)/2**. For p = 8: **28 links**; p = 1024: ≈ 5.2·10⁵ links.\n- Each node needs **p − 1 ports** → not scalable. It is the static counterpart of a crossbar: ideal performance (no contention, any permutation at once), unrealistic cost.\n\n**(b) Star-connected network** (slide 47: 9 nodes): one **central node** is connected to all others; all other nodes only to the center.\n- Diameter **2** (leaf → center → leaf).\n- Bisection width **1**, arc connectivity **1** (removing the center, or one link, disconnects nodes).\n- Cost **p − 1** links (8 for 9 nodes).\n- The **central node is a bottleneck**: all communication passes through it. It is the static counterpart of a **bus**.\n\n**Comparison:**\n\n| | Completely connected | Star |\n|---|---|---|\n| diameter | 1 | 2 |\n| bisection width | p²/4 | 1 |\n| connectivity | p − 1 | 1 |\n| cost | p(p − 1)/2 | p − 1 |\n\nThey are the two extremes: maximum performance/maximum cost vs. minimum cost/a single bottleneck.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 47,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 54
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-042",
+      "front": "Describe linear arrays, rings, 2-D/3-D meshes, tori and k-d meshes. How many neighbours does a node have?",
+      "back": "**Linear array** (figure 2.15a): each node has **two neighbours**, one to its left and one to its right (end nodes have one).\n**Ring / 1-D torus** (figure 2.15b): a linear array with the **two end nodes connected** (wraparound link).\n\n**2-D mesh** (figure 2.16a): generalization to 2 dimensions. Nodes have **4 neighbours: north, south, east and west** (fewer at the borders).\n**2-D torus** (figure 2.16b): a 2-D mesh **with wraparound links** in both dimensions → every node has exactly 4 neighbours.\n**3-D mesh** (figure 2.16c): 6 neighbours (±x, ±y, ±z).\n\n**d-dimensional mesh:** nodes have **2d neighbours**.\n\n**k-ary d-cube:** a d-dimensional mesh with **k nodes in each dimension** (p = kᵈ nodes), usually with wraparound.\n\n**Hypercube:** a **special case** of a d-dimensional mesh with **d = log p**, i.e. **2 nodes in each dimension** (k = 2). For example, a 3-D hypercube = 2 × 2 × 2 mesh.\n\n**Example, p = 64:**\n- linear array: diameter 63; ring: 32\n- 8 × 8 mesh: diameter 2(8 − 1) = 14; 8 × 8 torus: 2·⌊8/2⌋ = 8\n- 4 × 4 × 4 torus (4-ary 3-cube): diameter 3·⌊4/2⌋ = 6\n- 6-D hypercube: diameter 6\n\n**Why meshes are popular:** each node has a **constant number of links** (2d), they **map naturally** onto 2-D/3-D physical space (short wires, easy to build), and many scientific problems (grids, stencils, matrix algorithms such as Cannon's) have exactly this nearest-neighbour structure.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 48,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 49
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-043",
+      "front": "How is a hypercube constructed? What are the distance and the number of neighbours? Exercise: what is the distance between 0110 and 1011?",
+      "back": "**Construction:** a **d-dimensional hypercube is built from two (d−1)-dimensional hypercubes** by connecting corresponding nodes.\n- 0-D: a single node.\n- 1-D: two nodes 0 and 1, connected.\n- 2-D: two 1-D cubes → a square (00, 01, 10, 11).\n- 3-D: two squares → a cube (000 … 111).\n- 4-D: two 3-D cubes; node 0xyz is connected to 1xyz.\nLabels: the new node copies get a **new leading bit** (0 for one copy, 1 for the other).\n\n**Properties (p = 2ᵈ nodes):**\n- **Each node has log p neighbours**: the nodes whose label differs in **exactly one bit**.\n- **The distance between two nodes = the number of bit positions in which their labels differ** (Hamming distance).\n- **The distance between any two nodes is at most log p** → diameter = log p.\n- Bisection width p/2, cost (p log p)/2 links.\n\n**Exercise:** 0110 vs 1011 → XOR = **1101** → three 1-bits → **distance 3**.\nA shortest path flips one differing bit per hop, e.g. 0110 → 0111 → 0011 → 1011.\n\n**More examples (4-D, p = 16):** neighbours of 0101: 0100, 0111, 0001, 1101 (4 = log 16). The maximum distance is between complementary labels, e.g. 0000 ↔ 1111 = 4 = log p.\n\n**Why hypercubes are attractive:** small diameter (log p) with only log p links per node, and many algorithms (broadcast, reduction, all-to-all) map onto them in log p steps by working through one dimension at a time.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 50,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-044",
+      "front": "Describe tree-based networks (static vs. dynamic trees) and fat trees. What are the properties and the main problem of trees?",
+      "back": "**Tree networks (slide 51):** complete binary trees.\n- **(a) Static tree network:** **all nodes are processing nodes**; internal processors also forward messages.\n- **(b) Dynamic tree network:** **only the leaves are processing nodes**; the internal nodes are **switching nodes**.\n\n**Properties (slide 52):**\n- **The distance between any two nodes is no more than 2 log p** (up to the common ancestor and down again).\n- **Links higher up in the tree potentially carry more traffic** than those at lower levels. All traffic between the left and right halves passes through the root → **bottleneck** (bisection width 1).\n- **Trees can be laid out in 2-D with no wire crossings**, an attractive property for building them.\n\n**Fat tree (slide 53):** a variant that **fattens the links as we go up the tree** (more links/bandwidth near the root), so that the upper levels can carry the extra traffic. The figure shows a fat tree of **16 processing nodes**: the leaves connect via small switches, and the number of parallel links doubles at each level up.\n\n**Example:** in a plain binary tree with 16 leaves, if each of the 8 left leaves sends a message to a right leaf, **all 8 messages share the single root link** → 8× slowdown. In a fat tree, the root level has **8 links**, so all can go at once (full bisection bandwidth).\n\n**Today:** fat trees (built from many identical small switches, a \"folded Clos\" network) are the **standard topology for cluster/datacenter networks** (InfiniBand, Ethernet).\n\n| Network | Diameter | Bisection width | Cost |\n|---|---|---|---|\n| complete binary tree (static) | 2 log((p+1)/2) | 1 | p − 1 |\n| dynamic tree | 2 log p | 1 | p − 1 |",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 51
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 52
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 53,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 54
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 55
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-045",
+      "front": "Reproduce the table for evaluating static interconnection networks (diameter, bisection width, arc connectivity, cost).",
+      "back": "| Network | Diameter | Bisection width | Arc connectivity | Cost (no. of links) |\n|---|---|---|---|---|\n| Completely connected | 1 | p²/4 | p − 1 | p(p − 1)/2 |\n| Star | 2 | 1 | 1 | p − 1 |\n| Complete binary tree | 2 log((p + 1)/2) | 1 | 1 | p − 1 |\n| Linear array | p − 1 | 1 | 1 | p − 1 |\n| 2-D mesh, no wraparound | 2(√p − 1) | √p | 2 | 2(p − √p) |\n| 2-D wraparound mesh | 2⌊√p/2⌋ | 2√p | 4 | 2p |\n| Hypercube | log p | p/2 | log p | (p log p)/2 |\n| Wraparound k-ary d-cube | d⌊k/2⌋ | 2kᵈ⁻¹ | 2d | dp |\n\n**How to remember / derive them:**\n- **2-D mesh:** worst case corner to corner = (√p − 1) steps in x + (√p − 1) in y. Cutting it in the middle cuts one link per row → √p. Corner nodes have only 2 links → connectivity 2.\n- **Torus:** wraparound halves the distance per dimension (⌊√p/2⌋) and doubles the bisection (2√p, since every row is a ring and must be cut twice).\n- **Hypercube:** distance = number of differing bits ≤ log p; splitting along one dimension cuts p/2 links; each node has log p links → p log p / 2 links in total.\n- **k-ary d-cube:** d dimensions, each a ring of k nodes → diameter d⌊k/2⌋, 2d links per node, d·p links in total. (The 2-D torus is the case d = 2, k = √p; the hypercube corresponds to k = 2.)\n\n**Trade-off:** small diameter and large bisection width cost many links: completely connected (best, p²/2 links) … linear array/star/tree (cheapest, bisection 1).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 54,
+          "show": true
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-046",
+      "front": "Exercise: p = 64 nodes. Compute diameter, bisection width and cost for a 2-D mesh, a 2-D torus, a hypercube and a completely connected network. Which would you choose?",
+      "back": "Using the table on slide 54, with √p = 8 and log p = 6:\n\n| Network | Diameter | Bisection width | Arc conn. | Cost (links) |\n|---|---|---|---|---|\n| 8 × 8 mesh | 2(8 − 1) = **14** | **8** | 2 | 2(64 − 8) = **112** |\n| 8 × 8 torus | 2·⌊8/2⌋ = **8** | 2·8 = **16** | 4 | 2·64 = **128** |\n| 6-D hypercube | **6** | 64/2 = **32** | 6 | 64·6/2 = **192** |\n| completely connected | **1** | 64²/4 = **1024** | 63 | 64·63/2 = **2016** |\n| (linear array) | 63 | 1 | 1 | 63 |\n| (4-ary 3-cube, i.e. a 4 × 4 × 4 torus) | 3·2 = **6** | 2·4² = **32** | 6 | 3·64 = **192** |\n\n**Observations:**\n- **Torus vs mesh:** only 16 more links (+14 %), but the diameter almost halves and the bisection width doubles. Wraparound links are cheap and worth it.\n- **Hypercube:** best diameter and bisection of the \"realistic\" networks, but each node needs log p = 6 ports, and the degree grows with p (hard to build for large p).\n- **Completely connected:** unrealistic: 63 ports per node, 2016 links.\n- Interesting: for p = 64 the **4-ary 3-cube has the same diameter, bisection and cost as the hypercube**, but its degree stays 6 when p grows (just make k bigger).\n\n**Choice:** for a cheap, buildable machine, a **2-D or 3-D torus** (constant degree, short wires); for communication-heavy all-to-all algorithms, a network with high bisection bandwidth (hypercube or fat tree).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 54
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-047",
+      "front": "Reproduce the table for dynamic interconnection networks (crossbar, Omega, dynamic tree), and comment on it.",
+      "back": "| Network | Diameter | Bisection width | Arc connectivity | Cost (no. of links) |\n|---|---|---|---|---|\n| Crossbar | 1 | p | 1 | p² |\n| Omega network | log p | p/2 | 2 | p/2 |\n| Dynamic tree | 2 log p | 1 | 2 | p − 1 |\n\n**Comments:**\n- **Crossbar:** one switch between any processor and memory, and full bisection (p), but **p² cost** → only for small p.\n- **Omega:** log p stages, so the diameter is log p; bisection p/2 (like a hypercube, to which it is closely related). The **cost entry p/2 is misleading**: slide 44 says the Omega network has **p/2 × log p switching nodes** and its cost grows as **p log p**. p/2 is the number of switches **per stage**.\n- **Dynamic tree:** the path goes up to the common ancestor and down (2 log p), and the root link is the bisection (1) → bottleneck; fat trees fix this.\n\n**Example, p = 64:**\n- crossbar: diameter 1, bisection 64, 4096 crosspoints;\n- Omega: 6 stages, bisection 32, 32 · 6 = 192 switches;\n- dynamic tree: diameter 12, bisection 1, 63 links.\n\n**Compared with static networks:** the Omega network gives hypercube-like diameter/bisection with switches instead of processor ports, while a crossbar is the dynamic equivalent of the completely connected network.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 55,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 44
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 42
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-048",
+      "front": "Which parameters determine the communication cost of a message in a message-passing system? Define t_s, t_h and t_w.",
+      "back": "Along with **idling and contention**, **communication is a major overhead** in parallel programs. Its cost depends on many things: the **programming model semantics**, the **network topology**, **data handling and routing**, and the **associated software protocols**.\n\n**In message-passing systems the cost of a data transfer depends on:**\n\n- **Start-up time t_s:** the time spent **at the sending and receiving nodes** to prepare the message: **adding headers/trailer, error-correction information, executing the routing algorithm, establishing the connection between source and destination**. Paid **once per message**, independent of size and distance.\n- **Per-hop time t_h:** the time for the header of the message to **travel between two directly connected nodes** (the **node latency**: the switch's routing decision and the delay through it). Paid **once per hop** (link) on the path.\n- **Per-word transfer time t_w:** the time to push one word through a link; **t_w = 1/channel-width** (1/bandwidth). Paid **once per word**.\n\n**Example values (typical cluster, not from the slides):** t_s ≈ 1–10 µs, t_h ≈ 50–100 ns per switch, t_w ≈ 0.1–1 ns per byte (1–10 GB/s).\n\n**Consequences:**\n- Many **small messages** are dominated by t_s → **aggregate** them into fewer large ones.\n- **Large messages** are dominated by t_w·m → reduce the volume (better data distribution, e.g. 2-D instead of 1-D partitioning).\n- t_h is usually small, unless the paths are very long.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 56
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 57
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-049",
+      "front": "Which communication cost model is used in the course? Why can t_h be ignored? Exercise: t_s = 20 µs, t_w = 0.005 µs/word. How long do 1 message of 10 000 words and 100 messages of 100 words take?",
+      "back": "**Model (slide 58):** sending a message of size m costs\n\n  **t_comm = t_s + t_w · m**\n\n**Why the per-hop term is dropped:** in general **t_s is much larger than t_h**, and for most algorithms we study **m·t_w is much larger than l·t_h** (l = number of hops). With cut-through (wormhole) routing the full cost is t_s + l·t_h + m·t_w, and the l·t_h term is negligible. *(Store-and-forward routing would cost t_s + l(m·t_w + t_h), with the message size multiplied by the distance. That formula is from the textbook, not the slides.)* This also makes the model **independent of the topology**, which keeps algorithm analysis simple.\n\n**Exercise:**\n- **1 message, 10 000 words:** 20 + 0.005 · 10 000 = 20 + 50 = **70 µs**\n- **100 messages of 100 words:** 100 · (20 + 0.005 · 100) = 100 · 20.5 = **2050 µs**\n\nThe same 10 000 words cost **~29× more** when split into small messages, because the start-up time is paid 100 times.\n\n**Break-even size:** t_s = t_w·m → m = 20/0.005 = **4000 words**. Messages much smaller than this are **latency-bound**, much larger ones are **bandwidth-bound**.\n\n**Effective bandwidth** for m words: m / (t_s + t_w m). For m = 4000 it is only 50 % of the peak.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 58
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-050",
+      "front": "When is t_comm = t_s + t_w·m not valid? How must congestion be taken into account? Exercise: 8 nodes in a linear array; node i sends m words to node i+4 (i = 0…3) at the same time.",
+      "back": "**Slide 59:**\n- The expression for communication time is **valid only for uncongested networks**.\n- **If a link carries multiple messages, the t_w term must be scaled up by the number of messages.**\n- **Different communication patterns congest different networks to varying extents.**\n- It is important to **understand and account for this** in the communication time.\n\n**Exercise:** linear array 0 – 1 – 2 – 3 – 4 – 5 – 6 – 7; messages 0→4, 1→5, 2→6, 3→7, each m words.\n- Link 3–4 is used by **all four messages** (each crosses the middle).\n- Link 2–3 by 0→4, 1→5, 2→6 (three), link 1–2 by two, link 0–1 by one.\n- The most congested link (3–4) carries 4 messages → **t_comm ≈ t_s + 4·t_w·m** instead of t_s + t_w·m.\n\n**On a ring** (wraparound 7–0) the messages could be split between the two directions, but i → i+4 is exactly half-way, so each path is 4 hops either way. Sending two of them each way gives **2·t_w·m**.\n\n**On a hypercube** of 8 nodes, i → i+4 means flipping the top bit (i XOR 100), so every pair has its **own direct link** → no congestion: **t_s + t_w·m**.\n\n**General rule (bisection argument):** if the pattern needs to move V words across the bisection, then t ≥ V·t_w / (bisection width). Here V = 4m and the linear array's bisection width is 1 → ≥ 4·t_w·m.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 59
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-051",
+      "front": "Why is communication cost harder to model on shared-address-space machines?",
+      "back": "The basic messaging cost (t_s + t_w·m) **applies to these machines as well**, but **several other factors make accurate cost modelling more difficult**:\n\n- **Memory layout is typically determined by the system**: the programmer does not control where data is placed (which page, which NUMA node, which cache set), so the cost of an access is hard to predict.\n- **Finite cache sizes can result in cache thrashing**: when the working set no longer fits, data is evicted and re-fetched repeatedly. Performance can drop suddenly when the problem size grows a little.\n- **Overheads of invalidate and update operations are difficult to quantify**: the cost of a write depends on how many other caches hold the line, which depends on the history of the run.\n- **Spatial locality is difficult to model**: data moves in whole cache lines. Accessing one word costs as much as the whole line; accessing neighbours is nearly free.\n- **Prefetching** (hardware or software) **can reduce the overhead** of data access, hiding latency in a way a simple formula does not capture.\n- **False sharing and contention are difficult to model**: false sharing creates \"communication\" that is not in the algorithm at all, and contention (many cores accessing the same line or memory controller) adds queuing delays.\n\n**Example:** two threads write neighbouring elements of an array. On paper there is **no communication** at all, but with false sharing each write causes an invalidation + a miss of ~100 ns, which a message-passing cost model would never show.\n\n**Practical consequence:** on shared memory, **measure** (profilers, hardware counters for cache misses) instead of relying only on analytical models.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 60
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-052",
+      "front": "What must routing in interconnection networks achieve, and how can routing mechanisms be classified?",
+      "back": "**The question:** how does one compute the **route that a message takes from source to destination**?\n\n**Requirements:**\n- **Routing must prevent deadlocks.** For this reason, **dimension-ordered routing** (meshes) or **E-cube routing** (hypercubes) is used: all messages traverse the dimensions in the same fixed order, so no cyclic waiting between channels can form.\n- **Routing must avoid hot spots.** For this reason, **two-step routing** is often used: a message from source s to destination d is **first sent to a randomly chosen intermediate processor i**, and then **forwarded to the destination d**. This spreads traffic evenly over the network, even for nasty patterns (Valiant's randomized routing).\n\n**Classification:**\n- **Minimal vs. non-minimal:** a minimal routing always uses a **shortest path**. Non-minimal routing may take a longer path (e.g. to avoid congestion; two-step routing is non-minimal).\n- **Deterministic vs. adaptive:** a deterministic routing always uses the **same path** for a given (s, d) pair (e.g. XY routing). An adaptive routing **chooses the path at run time** based on network state (congestion, faults).\n\n**Example:** in a 2-D mesh, XY routing is **minimal and deterministic**; routing around a congested link via a longer path is **non-minimal and adaptive**; two-step routing via a random node is **non-minimal and (randomized) oblivious**.\n\n**Deadlock example:** four messages in a ring of switches, each holding one link and waiting for the next, which is held by the next message → circular wait. Dimension ordering breaks the cycle.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 61
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-053",
+      "front": "What is dimension-ordered routing? Route 010 → 111 in a 3-D hypercube with E-cube routing (note the slide's figure caption).",
+      "back": "**Dimension-ordered routing:** there is a **predefined ordering of the dimensions**. Messages are routed **along the dimensions in that order until they cannot move any further** (they have reached the destination's coordinate in that dimension), then they go on to the next dimension.\n- **X-Y routing** for meshes: first move along X until the column is right, then along Y.\n- **E-cube routing** for hypercubes: compute **s XOR d**; correct the differing bits in a fixed order, normally starting with the **least significant** bit.\n\n**Example (figure 2.28): P_s = 010 → P_d = 111:**\n- s XOR d = 010 XOR 111 = **101** → bits 0 and 2 differ → 2 hops.\n- **Step 1:** fix bit 0: **010 → 011**\n- **Step 2:** fix bit 2: **011 → 111** ✓\n\n> **Slide error:** the captions in figure 2.28 say \"Step 1 (010 → 110)\" and \"Step 2 (110 → 111)\", but the arrows in the figure (and the E-cube rule, starting with the least significant bit) go **010 → 011 → 111**. 010 → 110 would flip bit 2 first, and then 110 → 111 flips bit 0: also a 2-hop shortest path, but not the one drawn.\n\n**XY example in a mesh:** from (1, 3) to (4, 1): first X: (1,3) → (2,3) → (3,3) → (4,3), then Y: (4,3) → (4,2) → (4,1). That is 5 hops = |4 − 1| + |1 − 3|, a shortest path.\n\n**Properties:** **minimal**, **deterministic**, very simple to implement in hardware, and **deadlock-free**, because channels are always acquired in dimension order, so no circular wait can form.",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 62,
+          "show": true
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 61
+        }
+      ]
+    },
+    {
+      "id": "mpp-f7-054",
+      "front": "Exercise: route (a) 0110 → 1011 and (b) 0011 → 1100 in a 4-D hypercube with E-cube routing. How many hops, and which nodes are visited?",
+      "back": "**E-cube rule:** compute s XOR d and flip the differing bits **from the least significant to the most significant** (one hop per bit).\n\n**(a) 0110 → 1011:**\n- XOR: 0110 ⊕ 1011 = **1101** → bits 0, 2, 3 differ → **3 hops** (= Hamming distance).\n- bit 0: 0110 → **0111**\n- bit 2: 0111 → **0011**\n- bit 3: 0011 → **1011** ✓\nPath: 0110 → 0111 → 0011 → 1011.\n\n**(b) 0011 → 1100** (the complement):\n- XOR = **1111** → all 4 bits differ → **4 hops = log p**, the diameter of the 4-D hypercube.\n- bit 0: 0011 → **0010**\n- bit 1: 0010 → **0000**\n- bit 2: 0000 → **0100**\n- bit 3: 0100 → **1100** ✓\n\n**Remarks:**\n- E-cube routing is **minimal**: it never needs more hops than the Hamming distance.\n- It is **deterministic**: there are 3! = 6 shortest paths for (a), but E-cube always picks the same one. This makes it simple and deadlock-free, but it cannot avoid a congested link (adaptive routing could).\n- With t_comm = t_s + t_w·m, the number of hops does not even appear (cut-through routing): l·t_h is assumed small (slide 58).",
+      "sources": [
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 62
+        },
+        {
+          "doc": "MPP-F7-ARCH2",
+          "page": 50
+        }
+      ]
+    }
+  ]
+}
